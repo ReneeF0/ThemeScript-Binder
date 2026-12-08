@@ -1,4 +1,4 @@
-/* Theme & Script Binder (主题脚本管家) v1.2.0 - 轻量高性能 & 移动端安全区适配 */
+/* Theme & Script Binder (主题脚本管家) v1.3.0 - 轻量高性能 & 移动端安全区适配 */
 #tsb_drawer_content {
     padding: 6px 2px;
 }
@@ -138,7 +138,7 @@
     color: #ffda6a;
 }
 
-/* 主弹窗遮罩：不使用耗 GPU 的 backdrop-filter，保证手机丝滑不发热 */
+/* 主弹窗遮罩：不使用耗 GPU 的 backdrop-filter */
 #tsb-modal-overlay {
     position: fixed;
     inset: 0;
@@ -385,7 +385,7 @@
 }
 
 .tsb-checklist {
-    max-height: 175px;
+    max-height: 195px;
     overflow-y: auto;
     border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
     border-radius: 6px;
@@ -423,6 +423,121 @@
     width: 15px;
     height: 15px;
     flex-shrink: 0;
+}
+
+/* 嘎嘎资源分组联动：可折叠主题分组 */
+.tsb-sg-group {
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 6px;
+    margin-bottom: 4px;
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.02);
+}
+
+.tsb-sg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    background: rgba(255, 255, 255, 0.05);
+    cursor: pointer;
+    user-select: none;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+
+.tsb-sg-head:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.tsb-sg-body {
+    padding: 3px 4px 4px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.tsb-sg-group.is-collapsed .tsb-sg-body {
+    display: none;
+}
+
+/* 可视化背景图选择器 */
+.tsb-bg-preview-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
+    background: rgba(0, 0, 0, 0.25);
+    flex-wrap: wrap;
+}
+
+.tsb-bg-mini-thumb {
+    width: 54px;
+    height: 36px;
+    border-radius: 5px;
+    object-fit: cover;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    flex-shrink: 0;
+}
+
+.tsb-bg-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 8px;
+    padding: 4px 2px;
+}
+
+.tsb-bg-tile {
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 2px solid rgba(255, 255, 255, 0.12);
+    background: rgba(0, 0, 0, 0.3);
+    cursor: pointer;
+    content-visibility: auto;
+    contain-intrinsic-size: 112px 104px;
+}
+
+.tsb-bg-tile:hover {
+    border-color: rgba(255, 255, 255, 0.35);
+}
+
+.tsb-bg-tile.is-selected {
+    border-color: var(--SmartThemeQuoteColor, #6ea8fe);
+    box-shadow: 0 0 0 1px var(--SmartThemeQuoteColor, #6ea8fe);
+}
+
+.tsb-bg-tile img {
+    width: 100%;
+    height: 76px;
+    object-fit: cover;
+    display: block;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.tsb-bg-tile-none {
+    width: 100%;
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    opacity: 0.65;
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.tsb-bg-tile-name {
+    padding: 4px 6px;
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: center;
 }
 
 /* Folder & Script Grouping */
@@ -558,24 +673,25 @@
     box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.4);
 }
 
-/* Quick Bind Sub-Modal */
-#tsb-quickbind-overlay {
+/* Sub-Modals (Quick Bind & Visual BG Picker) */
+.tsb-submodal-overlay {
     position: fixed;
     inset: 0;
     z-index: 10005;
-    background: rgba(0, 0, 0, 0.65);
+    background: rgba(0, 0, 0, 0.68);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: max(calc(env(safe-area-inset-top, 0px) + 16px), 48px)
-             14px
-             max(calc(env(safe-area-inset-bottom, 0px) + 16px), 24px)
-             14px;
+    padding: max(calc(env(safe-area-inset-top, 0px) + 14px), 52px)
+             12px
+             max(calc(env(safe-area-inset-bottom, 0px) + 14px), 20px)
+             12px;
     box-sizing: border-box;
 }
 
-#tsb-quickbind-box {
-    width: min(460px, 100%);
+.tsb-submodal-box {
+    width: min(560px, 100%);
+    height: min(78dvh, 640px);
     max-height: 100%;
     display: flex;
     flex-direction: column;
@@ -667,6 +783,10 @@
         height: 100%;
         max-height: 100%;
         border-radius: 14px;
+    }
+    .tsb-bg-grid {
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
     }
     .tsb-script-desc {
         max-width: 190px;

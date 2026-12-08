@@ -2,7 +2,8 @@
     'use strict';
 
     const EXT_NAME = 'theme_script_binder';
-    const STORAGE_VERSION = 3;
+    const STORAGE_VERSION = 4;
+    const DEFAULT_FOLDER_NAME = '📦 默认分组';
 
     const DEFAULT_SETTINGS = {
         version: STORAGE_VERSION,
@@ -11,14 +12,16 @@
         autoSwitchOnChar: true,
         lockBgOnChat: false,
         showToast: true,
-        showInTavernHelper: true,      // 可选：是否在酒馆助手原生扩展页显示分组与排序条
-        minGroupSize: 2,               // 智能整理最小成组数量
-        bindingSort: 'current_first',  // 'current_first' | 'default' | 'name_asc' | 'name_desc' | 'scripts_desc'
-        groupSort: 'original',         // 'original' | 'name_asc' | 'name_desc' | 'time_desc' | 'time_asc' | 'enabled_first' | 'bound_first'
+        showInTavernHelper: true,       // 可选：在酒馆助手原生扩展页显示分组与排序条
+        packUngroupedToDefault: true,   // 未分组脚本自动收进「📦 默认分组」
+        linkSmartGroups: true,          // 与嘎嘎资源分组 (SillyTavern-SmartGroups) 联动
+        minGroupSize: 2,
+        bindingSort: 'current_first',
+        groupSort: 'original',
         bindings: [],
-        folderMeta: {},                // { [folderId]: { sourceUrl?: string } }
-        pinnedScriptIds: [],           // 手动固定过的脚本 ID，智能整理不会覆盖它们
-        scriptTimestamps: {},          // { [scriptId]: number } 记录导入/首次发现时间
+        folderMeta: {},
+        pinnedScriptIds: [],
+        scriptTimestamps: {},
     };
 
     const FOLDER_COLORS = [
@@ -26,7 +29,6 @@
         '#a370f7', '#fd7e14', '#6edff6', '#ea868f',
     ];
 
-    // 中文拼音首字母 + 自然数字排序器（例如 v2 会排在 v10 前面）
     const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
     let isApplying = false;
@@ -38,12 +40,12 @@
 
     let modalState = {
         isOpen: false,
-        activeTab: 'bindings', // 'bindings' | 'groups' | 'settings'
+        activeTab: 'bindings',
         editingBindingId: null,
         bindingSearch: '',
-        groupTarget: 'global', // 'global' | 'character' | 'preset'
+        groupTarget: 'global',
         groupSearch: '',
-        groupFilter: 'all',    // 'all' | 'enabled' | 'ungrouped'
+        groupFilter: 'all',
         collapsedFolders: new Set(),
         selectedScriptIds: new Set(),
         batchMode: false,
@@ -127,6 +129,232 @@
         }
     }
 
+    // ==================== 嘎嘎资源分组 (SmartGroups) 主题分组联动读取器 ====================
+
+    /**
+     * 自适应读取「嘎嘎资源分组 (SillyTavern-SmartGroups)」中的 UI 主题分组数据
+     * 兼容多种存储结构及旧版 preset-group-manager:state，绝不修改原扩展数据
+     */
+    function extractThemeGroupsFromScope(scopeObj, validThemeSet) {
+        if (!scopeObj || typeof scopeObj !== 'object') return null;
+
+        const groupMap = new Map(); // groupName -> Set(themeName)
+        const addItem = (gName, tName) => {
+            const g = String(gName || '').trim();
+            const t = String(tName || '').trim();
+            if (!g || !t || !validThemeSet.has(t)) return;
+            if (!groupMap.has(g)) groupMap.set(g, new Set());
+            groupMap.get(g).add(t);
+        };
+
+        // 1. 常见结构：{ groups: [{ id, name, items?: [...] }], assignments/itemToGroup/manual/auto: { [themeName]: groupId } }
+        const idToName = new Map();
+        const rawGroups = Array.isArray(scopeObj.groups)
+            ? scopeObj.groups
+            : (Array.isArray(scopeObj.folders) ? scopeObj.folders : null);
+
+        if (rawGroups) {
+            for (const g of rawGroups) {
+                if (!g || typeof g !== 'object') continue;
+                const gName = g.name || g.title || g.label || g.id;
+                if (g.id && gName) idToName.set(String(g.id), String(gName));
+                const list = g.items || g.entries || g.members || g.presets || g.themes;
+                if (Array.isArray(list)) {
+                    for (const t of list) addItem(gName, typeof t === 'string' ? t : (t?.name || t?.value));
+                }
+            }
+        } else if (scopeObj.groups && typeof scopeObj.groups === 'object') {
+            // 结构：{ groups: { "分组名": ["主题1", "主题2"] } } 或 { groups: { id: { name, items } } }
+            for (const [k, v] of Object.entries(scopeObj.groups)) {
+                if (Array.isArray(v)) {
+                    for (const t of v) addItem(k, typeof t === 'string' ? t : (t?.name || t?.value));
+                } else if (v && typeof v === 'object') {
+                    const gName = v.name || v.title || k;
+                    idToName.set(String(k), String(gName));
+                    const list = v.items || v.entries || v.members;
+                    if (Array.isArray(list)) {
+                        for (const t of list) addItem(gName, typeof t === 'string' ? t : (t?.name || t?.value));
+                    }
+                }
+            }
+        }
+
+        // 2. 映射表结构：assignments / itemToGroup / manual / auto / pinned / itemGroups
+        const mapKeys = ['assignments', 'itemToGroup', 'itemGroups', 'manual', 'auto', 'manualAssignments', 'autoAssignments', 'map'];
+        for (const mk of mapKeys) {
+            const m = scopeObj[mk];
+            if (!m || typeof m !== 'object' || Array.isArray(m)) continue;
+            for (const [tName, gRef] of Object.entries(m)) {
+                if (!gRef) continue;
+                const gId = typeof gRef === 'object' ? (gRef.groupId || gRef.group || gRef.name || gRef.id) : String(gRef);
+                if (!gId) continue;
+                const resolvedName = idToName.get(String(gId)) || String(gId);
+                addItem(resolvedName, tName);
+            }
+        }
+
+        if (groupMap.size === 0) return null;
+
+        const assigned = new Set();
+        const groups = [];
+        for (const [name, set] of groupMap.entries()) {
+            const items = Array.from(set);
+            if (items.length > 0) {
+                groups.push({ name, items });
+                for (const t of items) assigned.add(t);
+            }
+        }
+        return groups.length > 0 ? { groups, assigned } : null;
+    }
+
+    function readSmartGroupsForThemes(allThemes) {
+        const s = getSettings();
+        if (!s.linkSmartGroups || !Array.isArray(allThemes) || allThemes.length === 0) {
+            return { detected: false, groups: [], ungrouped: allThemes };
+        }
+
+        const validThemeSet = new Set(allThemes);
+        const ctx = getCtx();
+        const extSettings = ctx?.extensionSettings || {};
+
+        const candidateRoots = [];
+        // 优先匹配名称包含 smartgroup / gaga / preset_group 的扩展配置
+        for (const [key, val] of Object.entries(extSettings)) {
+            if (!val || typeof val !== 'object' || key === EXT_NAME) continue;
+            if (/smart.?group|gaga|preset.?group/i.test(key)) {
+                candidateRoots.unshift(val);
+            } else if (val.themes || val.resources?.themes || val.scopes?.themes || val.byScope?.themes) {
+                candidateRoots.push(val);
+            }
+        }
+
+        // 兜底检查旧脚本 localStorage
+        try {
+            const rawLs = localStorage.getItem('preset-group-manager:state');
+            if (rawLs) {
+                const parsed = JSON.parse(rawLs);
+                if (parsed && typeof parsed === 'object') candidateRoots.push(parsed);
+            }
+        } catch { /* ignore */ }
+
+        const themeScopeKeys = ['themes', '#themes', 'theme', 'ui_theme', 'uiTheme', 'ui-theme', 'ui_themes'];
+
+        for (const root of candidateRoots) {
+            const containers = [
+                root,
+                root.resources,
+                root.scopes,
+                root.byScope,
+                root.categories,
+                root.data,
+                root.state,
+            ].filter(x => x && typeof x === 'object');
+
+            for (const box of containers) {
+                for (const tk of themeScopeKeys) {
+                    if (box[tk] && typeof box[tk] === 'object') {
+                        const res = extractThemeGroupsFromScope(box[tk], validThemeSet);
+                        if (res) {
+                            const ungrouped = allThemes.filter(t => !res.assigned.has(t));
+                            return { detected: true, groups: res.groups, ungrouped };
+                        }
+                    }
+                }
+            }
+        }
+
+        return { detected: false, groups: [], ungrouped: allThemes };
+    }
+
+    /**
+     * 渲染“支持嘎嘎资源分组折叠”的美化主题选择列表（同时服务于新建/编辑捆绑 & 快捷绑美化浮层）
+     */
+    function buildThemePickerHtml({
+        allThemes,
+        selectedSet,
+        inputType = 'radio',
+        inputName = 'tsb-ed-theme-radio',
+        inputClass = 'tsb-ed-theme-radio',
+        searchQuery = '',
+        expandedGroupSet = new Set(),
+        boundThemeNames = new Set(),
+        currentTheme = '',
+        showRuleBadge = true,
+    }) {
+        const sg = readSmartGroupsForThemes(allThemes);
+        const q = searchQuery.trim().toLowerCase();
+
+        const renderRow = (t) => {
+            const isSel = selectedSet.has(t);
+            const curBadge = t === currentTheme ? '<span class="tsb-badge tsb-badge-accent">当前</span>' : '';
+            const ruleBadge = showRuleBadge && boundThemeNames.has(t) && !isSel
+                ? '<span class="tsb-badge tsb-badge-muted">已有规则</span>'
+                : '';
+            return `
+                <label class="tsb-check-item ${isSel ? 'is-selected' : ''}">
+                    <input type="${inputType}" ${inputType === 'radio' ? `name="${inputName}"` : ''} class="${inputClass}" value="${escapeHtml(t)}" ${isSel ? 'checked' : ''}>
+                    <span style="flex:1;">${escapeHtml(t)}</span>
+                    ${curBadge}
+                    ${ruleBadge}
+                </label>
+            `;
+        };
+
+        // 未检测到嘎嘎主题分组 → 普通可搜索平铺列表
+        if (!sg.detected) {
+            const list = allThemes.filter(t => !q || t.toLowerCase().includes(q));
+            if (list.length === 0) {
+                return { detected: false, groupCount: 0, html: `<div class="tsb-hint" style="padding:10px;text-align:center;">没有匹配的美化主题</div>` };
+            }
+            return { detected: false, groupCount: 0, html: list.map(renderRow).join('') };
+        }
+
+        // 已检测到嘎嘎资源分组 → 可折叠分组展示；输入搜索词时自动展开所有命中分组
+        let html = '';
+        let totalMatched = 0;
+
+        const allGroups = sg.groups.slice();
+        if (sg.ungrouped.length > 0) {
+            allGroups.push({ name: '未分组主题', items: sg.ungrouped, isUngrouped: true });
+        }
+
+        for (const g of allGroups) {
+            const groupNameMatch = q && g.name.toLowerCase().includes(q);
+            const matchedItems = g.items.filter(t => !q || groupNameMatch || t.toLowerCase().includes(q));
+            if (q && matchedItems.length === 0) continue;
+
+            totalMatched += matchedItems.length;
+            const hasSelectedInside = matchedItems.some(t => selectedSet.has(t));
+            const isExpanded = Boolean(q) || expandedGroupSet.has(g.name) || (expandedGroupSet.size === 0 && hasSelectedInside);
+            const selectedCount = matchedItems.filter(t => selectedSet.has(t)).length;
+
+            html += `
+                <div class="tsb-sg-group ${isExpanded ? '' : 'is-collapsed'}" data-sg-name="${escapeHtml(g.name)}">
+                    <div class="tsb-sg-head">
+                        <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+                            <i class="fa-solid ${isExpanded ? 'fa-chevron-down' : 'fa-chevron-right'}" style="font-size:10px;opacity:0.7;"></i>
+                            <i class="fa-solid ${g.isUngrouped ? 'fa-inbox' : 'fa-folder'}" style="opacity:0.8;"></i>
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(g.name)}</span>
+                        </span>
+                        <span class="tsb-inline-row" style="gap:4px;">
+                            ${selectedCount > 0 ? `<span class="tsb-badge tsb-badge-accent">已选 ${selectedCount}</span>` : ''}
+                            <span class="tsb-badge tsb-badge-muted">${matchedItems.length}</span>
+                        </span>
+                    </div>
+                    <div class="tsb-sg-body">
+                        ${matchedItems.map(renderRow).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        if (totalMatched === 0) {
+            html = `<div class="tsb-hint" style="padding:10px;text-align:center;">没有匹配的美化主题或分组</div>`;
+        }
+
+        return { detected: true, groupCount: sg.groups.length, html };
+    }
+
     // ==================== 酒馆助手 (TavernHelper) API 封装 ====================
 
     function isTavernHelperReady() {
@@ -142,11 +370,6 @@
         else runtimeCache.trees = {};
     }
 
-    /**
-     * 同步记录脚本时间戳：
-     * - 首次扫描已有脚本时，按酒馆助手原数组顺序（原导入先后顺序）打基准时间戳
-     * - 后续新导入的脚本自动打上当前 Date.now() 时间戳
-     */
     function syncScriptTimestamps(trees) {
         if (!Array.isArray(trees) || trees.length === 0) return;
         const s = getSettings();
@@ -169,12 +392,9 @@
             if (!item) continue;
             stamp(item.id);
             if (item.type === 'folder' && Array.isArray(item.scripts)) {
-                for (const sub of item.scripts) {
-                    stamp(sub?.id);
-                }
+                for (const sub of item.scripts) stamp(sub?.id);
             }
         }
-
         if (dirty) saveSettings();
     }
 
@@ -218,9 +438,7 @@
             if (item.type === 'folder') {
                 map.set(item.id, { kind: 'folder', item, parent: null });
                 for (const sub of (item.scripts || [])) {
-                    if (sub && sub.id) {
-                        map.set(sub.id, { kind: 'script', item: sub, parent: item });
-                    }
+                    if (sub && sub.id) map.set(sub.id, { kind: 'script', item: sub, parent: item });
                 }
             } else {
                 map.set(item.id, { kind: 'script', item, parent: null });
@@ -235,10 +453,7 @@
             if (!b?.theme || !Array.isArray(b.scriptIds)) continue;
             for (const id of b.scriptIds) {
                 let arr = map.get(id);
-                if (!arr) {
-                    arr = [];
-                    map.set(id, arr);
-                }
+                if (!arr) { arr = []; map.set(id, arr); }
                 if (!arr.includes(b.theme)) arr.push(b.theme);
             }
         }
@@ -259,6 +474,44 @@
             }
         }
         return ids;
+    }
+
+    // ==================== 默认分组收纳（解决酒馆助手散乱一大串问题） ====================
+
+    /**
+     * 将散落在顶层的未分组脚本一键收进「📦 默认分组」
+     * 文件夹默认启用（不改变内部脚本启用状态），在酒馆助手里默认折叠，界面瞬间清爽
+     */
+    function packUngroupedIntoDefaultFolder(targetType = 'global', { silent = false } = {}) {
+        if (!isTavernHelperReady()) return false;
+        const trees = getScriptTreesSafe(targetType, false);
+        const looseScripts = trees.filter(x => x && x.type !== 'folder');
+        if (looseScripts.length === 0) {
+            if (!silent) notify('已经很整洁啦，没有散落的未分组脚本～', 'info');
+            return false;
+        }
+
+        const folders = trees.filter(x => x && x.type === 'folder');
+        let defaultFolder = folders.find(f => f.name === DEFAULT_FOLDER_NAME);
+        if (!defaultFolder) {
+            defaultFolder = {
+                type: 'folder',
+                enabled: true,
+                name: DEFAULT_FOLDER_NAME,
+                id: uuid(),
+                icon: 'fa-solid fa-box-archive',
+                color: '#9aa0a6',
+                scripts: [],
+            };
+            folders.push(defaultFolder);
+        }
+
+        defaultFolder.scripts = [...(defaultFolder.scripts || []), ...looseScripts];
+        const ok = replaceScriptTreesSafe(folders, targetType);
+        if (ok && !silent) {
+            notify(`已将 ${looseScripts.length} 个未分组脚本收进「${DEFAULT_FOLDER_NAME}」`, 'success');
+        }
+        return ok;
     }
 
     // ==================== 排序引擎（首字母 / 导入时间 / 状态 / 主题） ====================
@@ -292,31 +545,35 @@
             return false;
         };
 
+        const keepDefaultLast = (a, b, cmp) => {
+            const aDef = a.type === 'folder' && a.name === DEFAULT_FOLDER_NAME ? 1 : 0;
+            const bDef = b.type === 'folder' && b.name === DEFAULT_FOLDER_NAME ? 1 : 0;
+            if (aDef !== bDef) return aDef - bDef;
+            return cmp;
+        };
+
         if (sortMode === 'name_asc') {
-            copy.sort((a, b) => zhCollator.compare(a.name || '', b.name || ''));
+            copy.sort((a, b) => keepDefaultLast(a, b, zhCollator.compare(a.name || '', b.name || '')));
         } else if (sortMode === 'name_desc') {
-            copy.sort((a, b) => zhCollator.compare(b.name || '', a.name || ''));
+            copy.sort((a, b) => keepDefaultLast(a, b, zhCollator.compare(b.name || '', a.name || '')));
         } else if (sortMode === 'time_desc') {
-            copy.sort((a, b) => getItemTimestamp(b, tsMap) - getItemTimestamp(a, tsMap));
+            copy.sort((a, b) => keepDefaultLast(a, b, getItemTimestamp(b, tsMap) - getItemTimestamp(a, tsMap)));
         } else if (sortMode === 'time_asc') {
-            copy.sort((a, b) => getItemTimestamp(a, tsMap) - getItemTimestamp(b, tsMap));
+            copy.sort((a, b) => keepDefaultLast(a, b, getItemTimestamp(a, tsMap) - getItemTimestamp(b, tsMap)));
         } else if (sortMode === 'enabled_first') {
             copy.sort((a, b) => {
                 const diff = (b.enabled ? 1 : 0) - (a.enabled ? 1 : 0);
-                return diff !== 0 ? diff : zhCollator.compare(a.name || '', b.name || '');
+                return keepDefaultLast(a, b, diff !== 0 ? diff : zhCollator.compare(a.name || '', b.name || ''));
             });
         } else if (sortMode === 'bound_first') {
             copy.sort((a, b) => {
                 const diff = (hasBoundTheme(b) ? 1 : 0) - (hasBoundTheme(a) ? 1 : 0);
-                return diff !== 0 ? diff : zhCollator.compare(a.name || '', b.name || '');
+                return keepDefaultLast(a, b, diff !== 0 ? diff : zhCollator.compare(a.name || '', b.name || ''));
             });
         }
         return copy;
     }
 
-    /**
-     * 直接将排序应用到酒馆助手原生数据中（文件夹置顶并按规则排，文件夹内脚本与未分组脚本也按规则排）
-     */
     function applySortToNativeTrees(targetType, sortMode) {
         if (!sortMode || sortMode === 'original') return false;
         const settings = getSettings();
@@ -338,7 +595,7 @@
         return replaceScriptTreesSafe([...sortedFolders, ...sortedRoots], targetType);
     }
 
-    // ==================== 智能自动分组引擎（适配 SmartGroups 思路） ====================
+    // ==================== 智能自动分组引擎 ====================
 
     function isScriptPinned(scriptId) {
         return getSettings().pinnedScriptIds.includes(scriptId);
@@ -355,60 +612,38 @@
         saveSettings();
     }
 
-    /**
-     * 清理版本号、测试版、AB版后缀，提取核心基名
-     */
     function stripVersionAndVariant(name) {
         let s = String(name || '').trim();
-        // 移除末尾括号内的版本或变体标记，如 (v1.2), 【测试版】, [修复]
         s = s.replace(/[\s\-_]*[(\[【（](?:v?\d[\d.\-_a-z]*|beta|alpha|rc\d*|test|fix|mod|测试版?|正式版?|修复版?|改版?|[ab]版)[)\]】）]\s*$/gi, '');
-        // 移除末尾的版本号或测试/AB版字样
         s = s.replace(/[\s\-_]+(?:v\.?\d+(?:\.\d+)*(?:[a-z]\d*)?|\d+\.\d+(?:\.\d+)?|beta\d*|alpha\d*|rc\d*|test|测试版?|正式版?|修复版?|[ab]版)\s*$/gi, '');
         return s.trim();
     }
 
-    /**
-     * 从脚本名提取显式分组特征（括号标签 / 分隔符前缀）
-     */
     function extractExplicitGroupKey(name) {
         const raw = String(name || '').trim();
         if (!raw) return null;
 
-        // 1. 开头括号标签：【美化】xxx、[状态栏]xxx、（工具）xxx、《xxx》yyy
         const bracketMatch = raw.match(/^[【\[（(《]([^】\]）)》]{1,16})[】\]）)》]\s*.+/);
         if (bracketMatch) {
             const tag = bracketMatch[1].trim();
-            // 忽略纯版本号或纯数字标签如 [v1.2]
-            if (tag && !/^v?\d+(\.\d+)*$/i.test(tag)) {
-                return tag;
-            }
+            if (tag && !/^v?\d+(\.\d+)*$/i.test(tag)) return tag;
         }
 
-        // 2. 分隔符前缀：xxx - yyy, xxx_yyy, xxx｜yyy, xxx|yyy, xxx/yyy, xxx：yyy
         const sepMatch = raw.match(/^([^\s\-_|｜/：:]{2,14})(?:\s*[-_|｜/：:]\s*|\s+-\s+).+/);
         if (sepMatch) {
             const prefix = sepMatch[1].trim();
-            if (prefix && !/^v?\d+(\.\d+)*$/i.test(prefix)) {
-                return prefix;
-            }
+            if (prefix && !/^v?\d+(\.\d+)*$/i.test(prefix)) return prefix;
         }
 
         return null;
     }
 
-    /**
-     * 智能整理脚本：
-     * - 跳过用户手动固定（pinned）的脚本，绝不覆盖手动排版
-     * - 按 括号标签 -> 分隔符前缀 -> 版本/变体归一化基名 -> 共同前缀 识别分组
-     * - 满足最小成组数量才自动建组
-     */
     function smartAutoGroupScripts(targetType = 'global') {
         const settings = getSettings();
         const minSize = Math.max(2, Number(settings.minGroupSize) || 2);
         const pinnedSet = new Set(settings.pinnedScriptIds || []);
         const trees = getScriptTreesSafe(targetType, false);
 
-        // 收集所有“未固定”的脚本作为候选，同时保留固定脚本的原位置
         const candidates = [];
         const existingFoldersByName = new Map();
         const keptTrees = [];
@@ -417,21 +652,15 @@
             if (item.type === 'folder') {
                 const pinnedSubs = [];
                 for (const sub of (item.scripts || [])) {
-                    if (pinnedSet.has(sub.id)) {
-                        pinnedSubs.push(sub);
-                    } else {
-                        candidates.push({ script: sub, origFolderId: item.id });
-                    }
+                    if (pinnedSet.has(sub.id)) pinnedSubs.push(sub);
+                    else candidates.push({ script: sub, origFolderId: item.id });
                 }
                 item.scripts = pinnedSubs;
                 existingFoldersByName.set(item.name, item);
                 keptTrees.push(item);
             } else {
-                if (pinnedSet.has(item.id)) {
-                    keptTrees.push(item);
-                } else {
-                    candidates.push({ script: item, origFolderId: null });
-                }
+                if (pinnedSet.has(item.id)) keptTrees.push(item);
+                else candidates.push({ script: item, origFolderId: null });
             }
         }
 
@@ -440,8 +669,7 @@
             return false;
         }
 
-        // 第一轮：显式标签 / 分隔符前缀 / 版本归一化基名
-        const bucketMap = new Map(); // groupName -> candidate[]
+        const bucketMap = new Map();
         const addToBucket = (key, cand) => {
             if (!bucketMap.has(key)) bucketMap.set(key, []);
             bucketMap.get(key).push(cand);
@@ -455,15 +683,11 @@
                 addToBucket(explicit, cand);
             } else {
                 const base = stripVersionAndVariant(name);
-                if (base && base !== name && base.length >= 2) {
-                    addToBucket(base, cand);
-                } else {
-                    leftover.push(cand);
-                }
+                if (base && base !== name && base.length >= 2) addToBucket(base, cand);
+                else leftover.push(cand);
             }
         }
 
-        // 第二轮：对剩余未命中的脚本尝试提取 2~6 字共同前缀（中文/英文词首）
         const prefixCounts = new Map();
         const candPrefixMap = new Map();
         for (const cand of leftover) {
@@ -479,14 +703,10 @@
         const finalUngrouped = [];
         for (const cand of leftover) {
             const p = candPrefixMap.get(cand);
-            if (p && prefixCounts.get(p) >= minSize) {
-                addToBucket(p, cand);
-            } else {
-                finalUngrouped.push(cand);
-            }
+            if (p && prefixCounts.get(p) >= minSize) addToBucket(p, cand);
+            else finalUngrouped.push(cand);
         }
 
-        // 过滤掉不足 minSize 的桶（但如果已有同名文件夹则直接归入）
         let groupedCount = 0;
         let folderIndex = keptTrees.filter(x => x.type === 'folder').length;
 
@@ -517,23 +737,43 @@
             }
         }
 
-        // 未成组的脚本放回顶层未分组（并清理变空的空文件夹）
-        const cleanedTrees = keptTrees.filter(item => {
-            if (item.type === 'folder') {
-                return (item.scripts || []).length > 0;
+        // 若开启“未分组收进默认分组”，把剩余未成组脚本收进 📦 默认分组（放在最下方）
+        if (settings.packUngroupedToDefault && finalUngrouped.length > 0) {
+            let defFolder = existingFoldersByName.get(DEFAULT_FOLDER_NAME);
+            if (!defFolder) {
+                defFolder = {
+                    type: 'folder',
+                    enabled: true,
+                    name: DEFAULT_FOLDER_NAME,
+                    id: uuid(),
+                    icon: 'fa-solid fa-box-archive',
+                    color: '#9aa0a6',
+                    scripts: [],
+                };
+                keptTrees.push(defFolder);
             }
+            for (const c of finalUngrouped) {
+                defFolder.scripts.push(c.script);
+            }
+        }
+
+        const cleanedTrees = keptTrees.filter(item => {
+            if (item.type === 'folder') return (item.scripts || []).length > 0;
             return true;
         });
 
-        for (const c of finalUngrouped) {
-            cleanedTrees.push(c.script);
+        if (!settings.packUngroupedToDefault) {
+            for (const c of finalUngrouped) cleanedTrees.push(c.script);
         }
 
         if (replaceScriptTreesSafe(cleanedTrees, targetType)) {
             const pinnedCount = pinnedSet.size;
+            const defNote = (settings.packUngroupedToDefault && finalUngrouped.length > 0)
+                ? `，其余 ${finalUngrouped.length} 个已收进「${DEFAULT_FOLDER_NAME}」`
+                : '';
             notify(
-                `智能整理完成：已归组 ${groupedCount} 个脚本` +
-                (pinnedCount > 0 ? `（已保护 ${pinnedCount} 个手动固定脚本）` : ''),
+                `智能整理完成：已归组 ${groupedCount} 个脚本${defNote}` +
+                (pinnedCount > 0 ? `（保护了 ${pinnedCount} 个手动固定项）` : ''),
                 'success'
             );
             return true;
@@ -577,6 +817,20 @@
         if (!ctx || ctx.characterId === undefined || ctx.characterId === null) return '';
         const char = ctx.characters?.[ctx.characterId];
         return char?.avatar || '';
+    }
+
+    function getBgThumbUrl(bgFile) {
+        if (!bgFile) return '';
+        const ctx = getCtx();
+        if (typeof ctx?.getThumbnailUrl === 'function') {
+            return ctx.getThumbnailUrl('bg', bgFile);
+        }
+        return `thumbnail?type=bg&file=${encodeURIComponent(bgFile)}`;
+    }
+
+    function getBgFullUrl(bgFile) {
+        if (!bgFile) return '';
+        return `backgrounds/${encodeURIComponent(bgFile)}`;
     }
 
     function fetchAllBackgroundsLazy() {
@@ -667,6 +921,94 @@
             $select.val(themeName).trigger('change');
         }
         return true;
+    }
+
+    // ==================== 可视化背景图选择弹窗 ====================
+
+    async function openVisualBgPicker(currentBg, onPicked) {
+        $('#tsb-bgpicker-overlay').remove();
+
+        const $modal = $(`
+            <div class="tsb-submodal-overlay" id="tsb-bgpicker-overlay">
+                <div class="tsb-submodal-box" role="dialog" aria-modal="true">
+                    <div class="tsb-modal-header">
+                        <div class="tsb-modal-title" style="font-size:14px;">
+                            <i class="fa-solid fa-images"></i>
+                            <span>选择背景图（点击缩略图即选）</span>
+                        </div>
+                        <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-bgpicker-close">
+                            <i class="fa-solid fa-xmark"></i>
+                        </button>
+                    </div>
+                    <div style="padding:10px 12px 6px 12px; flex-shrink:0;">
+                        <div class="tsb-search-wrap">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                            <input type="text" class="tsb-input" id="tsb-bgpicker-search" placeholder="也可输入文件名筛选...">
+                        </div>
+                    </div>
+                    <div class="tsb-modal-body" id="tsb-bgpicker-body" style="padding:8px 12px;">
+                        <div class="tsb-empty">正在加载背景缩略图...</div>
+                    </div>
+                    <div class="tsb-modal-footer">
+                        <span class="tsb-hint" id="tsb-bgpicker-count">加载轻量缩略图，不卡顿</span>
+                        <button type="button" class="tsb-btn tsb-footer-close-btn" id="tsb-bgpicker-cancel">取消</button>
+                    </div>
+                </div>
+            </div>
+        `);
+
+        $('body').append($modal);
+
+        const closePicker = () => $modal.remove();
+        $modal.on('click', function (e) { if (e.target === this) closePicker(); });
+        $modal.on('click', '#tsb-bgpicker-close, #tsb-bgpicker-cancel', closePicker);
+
+        const bgs = await fetchAllBackgroundsLazy();
+
+        const renderGrid = (filterText = '') => {
+            const q = filterText.trim().toLowerCase();
+            const list = bgs.filter(bg => !q || bg.toLowerCase().includes(q));
+            $('#tsb-bgpicker-count').text(`共 ${list.length} 张背景图`);
+
+            let html = `<div class="tsb-bg-grid">`;
+            if (!q) {
+                html += `
+                    <div class="tsb-bg-tile ${!currentBg ? 'is-selected' : ''}" data-bg="">
+                        <div class="tsb-bg-tile-none"><i class="fa-solid fa-ban"></i></div>
+                        <div class="tsb-bg-tile-name">不修改背景</div>
+                    </div>
+                `;
+            }
+
+            for (const bg of list) {
+                const thumb = getBgThumbUrl(bg);
+                const full = getBgFullUrl(bg);
+                const shortName = bg.split('/').pop() || bg;
+                html += `
+                    <div class="tsb-bg-tile ${bg === currentBg ? 'is-selected' : ''}" data-bg="${escapeHtml(bg)}" title="${escapeHtml(bg)}">
+                        <img src="${escapeHtml(thumb)}" data-fallback="${escapeHtml(full)}" loading="lazy" decoding="async" alt="${escapeHtml(shortName)}" onerror="if(this.dataset.fallback && !this.dataset.retried){this.dataset.retried='1';this.src=this.dataset.fallback;}">
+                        <div class="tsb-bg-tile-name">${escapeHtml(shortName)}</div>
+                    </div>
+                `;
+            }
+            html += `</div>`;
+            $('#tsb-bgpicker-body').html(html);
+        };
+
+        renderGrid('');
+
+        let bgTimer = null;
+        $modal.on('input', '#tsb-bgpicker-search', function () {
+            const v = String($(this).val() || '');
+            clearTimeout(bgTimer);
+            bgTimer = setTimeout(() => renderGrid(v), 120);
+        });
+
+        $modal.on('click', '.tsb-bg-tile', function () {
+            const picked = String($(this).attr('data-bg') ?? '');
+            closePicker();
+            if (typeof onPicked === 'function') onPicked(picked);
+        });
     }
 
     // ==================== 核心联动逻辑 ====================
@@ -831,9 +1173,7 @@
         }
 
         const ok = replaceScriptTreesSafe(nextTrees, targetType);
-        if (ok && markPinned) {
-            setScriptsPinned(scriptIds, true);
-        }
+        if (ok && markPinned) setScriptsPinned(scriptIds, true);
         return ok;
     }
 
@@ -984,7 +1324,11 @@
         }
         if (!isTavernHelperReady()) return;
 
-        // 酒馆助手脚本库容器属性：data-container-type="global" | "character" | "preset"
+        // 若开启了“未分组脚本自动收进默认分组”，顺手检查并收纳散落的全局脚本
+        if (settings.packUngroupedToDefault) {
+            packUngroupedIntoDefaultFolder('global', { silent: true });
+        }
+
         const targets = ['global', 'character', 'preset'];
         for (const target of targets) {
             const $container = $(`.TH-custom-tailwind [data-container-type="${target}"]`).first();
@@ -1005,6 +1349,9 @@
                         <option value="enabled_first">已启用优先</option>
                         ${target === 'global' ? '<option value="bound_first">已绑美化优先</option>' : ''}
                     </select>
+                    <button type="button" class="tsb-th-pack-btn" title="把散落的未分组脚本一键收进「📦 默认分组」折叠起来">
+                        <i class="fa-solid fa-box-archive"></i> 收纳未分组
+                    </button>
                     <button type="button" class="tsb-th-smart-btn" title="按括号标签、分隔符前缀、版本号自动分组（不覆盖手动固定项）">
                         <i class="fa-solid fa-wand-magic-sparkles"></i> 智能分组
                     </button>
@@ -1029,6 +1376,10 @@
                 $(this).val('');
             });
 
+            $bar.find('.tsb-th-pack-btn').on('click', () => {
+                packUngroupedIntoDefaultFolder(target, { silent: false });
+            });
+
             $bar.find('.tsb-th-smart-btn').on('click', () => {
                 smartAutoGroupScripts(target);
             });
@@ -1042,13 +1393,9 @@
                 openModal('groups');
             });
 
-            // 放在 VueDraggable 的父级外侧之前，绝不干扰 Vue 内部列表渲染与拖拽
             const $wrapper = $container.parent();
-            if ($wrapper.length) {
-                $wrapper.before($bar);
-            } else {
-                $container.before($bar);
-            }
+            if ($wrapper.length) $wrapper.before($bar);
+            else $container.before($bar);
         }
     }
 
@@ -1058,7 +1405,7 @@
         thInjectTimer = setTimeout(injectTavernHelperBars, 180);
     }
 
-    // ==================== 快捷捆绑浮层 ====================
+    // ==================== 快捷捆绑浮层（支持嘎嘎资源分组折叠展示） ====================
 
     function openQuickBindDialog(itemId, itemName, isFolder = false) {
         $('#tsb-quickbind-overlay').remove();
@@ -1066,6 +1413,8 @@
         const settings = getSettings();
         const themes = getAllThemes();
         const currentTheme = getCurrentTheme();
+        const boundThemeNames = new Set(settings.bindings.map(b => b.theme));
+        const expandedSgSet = new Set();
 
         const boundThemeSet = new Set();
         for (const b of settings.bindings) {
@@ -1074,36 +1423,34 @@
             }
         }
 
-        const renderThemeItems = (filterText = '') => {
-            const q = filterText.trim().toLowerCase();
-            const list = themes.filter(t => !q || t.toLowerCase().includes(q));
-            if (list.length === 0) {
-                return `<div class="tsb-hint" style="padding:10px;text-align:center;">没有匹配的美化主题</div>`;
-            }
-            return list.map(t => {
-                const checked = boundThemeSet.has(t) ? 'checked' : '';
-                const isCur = t === currentTheme ? '<span class="tsb-badge tsb-badge-accent">当前</span>' : '';
-                const hasRule = settings.bindings.some(b => b.theme === t)
-                    ? '<span class="tsb-badge tsb-badge-muted">已有规则</span>'
-                    : '<span class="tsb-badge tsb-badge-muted">将新建规则</span>';
-                return `
-                    <label class="tsb-check-item ${checked ? 'is-selected' : ''}">
-                        <input type="checkbox" class="tsb-qb-theme-cb" value="${escapeHtml(t)}" ${checked}>
-                        <span style="flex:1;">${escapeHtml(t)}</span>
-                        ${isCur}
-                        ${hasRule}
-                    </label>
-                `;
-            }).join('');
+        const renderList = (filterText = '') => {
+            const res = buildThemePickerHtml({
+                allThemes: themes,
+                selectedSet: boundThemeSet,
+                inputType: 'checkbox',
+                inputClass: 'tsb-qb-theme-cb',
+                searchQuery: filterText,
+                expandedGroupSet: expandedSgSet,
+                boundThemeNames,
+                currentTheme,
+                showRuleBadge: true,
+            });
+            $('#tsb-qb-sg-badge').html(
+                res.detected
+                    ? `<span class="tsb-badge tsb-badge-accent"><i class="fa-solid fa-layer-group"></i> 已联动嘎嘎分组 (${res.groupCount} 组)</span>`
+                    : ''
+            );
+            $('#tsb-qb-list').html(res.html);
         };
 
         const $qb = $(`
-            <div id="tsb-quickbind-overlay">
-                <div id="tsb-quickbind-box" role="dialog" aria-modal="true">
+            <div class="tsb-submodal-overlay" id="tsb-quickbind-overlay">
+                <div class="tsb-submodal-box" role="dialog" aria-modal="true">
                     <div class="tsb-modal-header">
                         <div class="tsb-modal-title" style="font-size:14px;">
                             <i class="fa-solid fa-palette"></i>
                             <span>快捷捆绑美化</span>
+                            <span id="tsb-qb-sg-badge"></span>
                         </div>
                         <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-qb-close">
                             <i class="fa-solid fa-xmark"></i>
@@ -1111,15 +1458,13 @@
                     </div>
                     <div style="padding:12px; display:flex; flex-direction:column; gap:8px; overflow:hidden; flex:1;">
                         <div class="tsb-hint">
-                            正在为${isFolder ? '整个分组' : '脚本'} <strong>${escapeHtml(itemName || '未命名')}</strong> 选择要绑定的美化主题（可多选）：
+                            正在为${isFolder ? '整个分组' : '脚本'} <strong>${escapeHtml(itemName || '未命名')}</strong> 选择要绑定的美化主题（点分组标题可展开）：
                         </div>
                         <div class="tsb-search-wrap" style="flex:none;">
                             <i class="fa-solid fa-magnifying-glass"></i>
-                            <input type="text" class="tsb-input" id="tsb-qb-search" placeholder="搜索美化主题名...">
+                            <input type="text" class="tsb-input" id="tsb-qb-search" placeholder="搜索嘎嘎分组名或美化主题名...">
                         </div>
-                        <div class="tsb-checklist" id="tsb-qb-list" style="max-height:none; flex:1;">
-                            ${renderThemeItems('')}
-                        </div>
+                        <div class="tsb-checklist" id="tsb-qb-list" style="max-height:none; flex:1;"></div>
                     </div>
                     <div class="tsb-modal-footer">
                         <button type="button" class="tsb-btn" id="tsb-qb-cancel">取消</button>
@@ -1132,10 +1477,25 @@
         `);
 
         $('body').append($qb);
+        renderList('');
 
         const closeQb = () => $qb.remove();
         $qb.on('click', function (e) { if (e.target === this) closeQb(); });
         $qb.on('click', '#tsb-qb-close, #tsb-qb-cancel', closeQb);
+
+        $qb.on('click', '.tsb-sg-head', function () {
+            const $g = $(this).closest('.tsb-sg-group');
+            const name = String($g.data('sg-name') || '');
+            if ($g.hasClass('is-collapsed')) {
+                expandedSgSet.add(name);
+                $g.removeClass('is-collapsed');
+                $(this).find('.fa-chevron-right').removeClass('fa-chevron-right').addClass('fa-chevron-down');
+            } else {
+                expandedSgSet.delete(name);
+                $g.addClass('is-collapsed');
+                $(this).find('.fa-chevron-down').removeClass('fa-chevron-down').addClass('fa-chevron-right');
+            }
+        });
 
         $qb.on('change', '.tsb-qb-theme-cb', function () {
             const t = this.value;
@@ -1145,7 +1505,7 @@
         });
 
         $qb.on('input', '#tsb-qb-search', function () {
-            $('#tsb-qb-list').html(renderThemeItems(String($(this).val() || '')));
+            renderList(String($(this).val() || ''));
         });
 
         $qb.on('click', '#tsb-qb-save', () => {
@@ -1247,7 +1607,8 @@
 
         $(document).off('keydown.tsb').on('keydown.tsb', (e) => {
             if (e.key === 'Escape') {
-                if ($('#tsb-quickbind-overlay').length) $('#tsb-quickbind-overlay').remove();
+                if ($('#tsb-bgpicker-overlay').length) $('#tsb-bgpicker-overlay').remove();
+                else if ($('#tsb-quickbind-overlay').length) $('#tsb-quickbind-overlay').remove();
                 else closeModal();
             }
         });
@@ -1260,6 +1621,7 @@
         modalState.batchMode = false;
         invalidateTreesCache();
         $(document).off('keydown.tsb');
+        $('#tsb-bgpicker-overlay').remove();
         $('#tsb-quickbind-overlay').remove();
         $('#tsb-modal-overlay').remove();
     }
@@ -1508,7 +1870,7 @@
                 return `<span class="tsb-badge tsb-badge-accent"><i class="fa-solid ${icon}"></i> ${escapeHtml(entry.item.name || '未命名')}</span>`;
             }).join('');
 
-            const bgBadge = b.background ? `<span class="tsb-badge"><i class="fa-solid fa-image"></i> 背景：${escapeHtml(b.background)}</span>` : '';
+            const bgBadge = b.background ? `<span class="tsb-badge"><i class="fa-solid fa-image"></i> 背景：${escapeHtml(b.background.split('/').pop() || b.background)}</span>` : '';
             const charBadges = (b.characters || []).map(av => `<span class="tsb-badge"><i class="fa-solid fa-user"></i> ${escapeHtml(charMap.get(av) || av)}</span>`).join('');
             const sourceBtn = b.sourceUrl
                 ? `<button type="button" class="tsb-btn tsb-btn-link tsb-btn-sm tsb-open-source-btn" data-url="${escapeHtml(b.sourceUrl)}" title="查看或复制美化原帖链接">
@@ -1562,33 +1924,25 @@
             : (settings.bindings.find(b => b.id === editingId) || { id: '', theme: '', scriptIds: [], background: '', characters: [], sourceUrl: '', note: '' });
 
         const themes = getAllThemes();
+        const currentTheme = getCurrentTheme();
         const boundThemeNames = new Set(settings.bindings.map(b => b.theme));
         const globalTrees = getScriptTreesSafe('global', true);
         const allChars = getAllCharacters();
         const selectedScripts = new Set(binding.scriptIds || []);
         const selectedChars = new Set(binding.characters || []);
 
+        let selectedThemeValue = binding.theme || '';
+        let selectedBgValue = binding.background || '';
+        const expandedSgSet = new Set();
+
         const scriptToThemes = buildScriptToThemesMap(settings.bindings);
         const getOtherBoundBadges = (id) => {
-            const boundThemes = (scriptToThemes.get(id) || []).filter(t => t !== binding.theme);
+            const boundThemes = (scriptToThemes.get(id) || []).filter(t => t !== selectedThemeValue);
             if (boundThemes.length === 0) return '';
             return boundThemes.map(t =>
                 `<span class="tsb-badge tsb-badge-warn" title="此脚本已被其他美化捆绑"><i class="fa-solid fa-link"></i> 已绑：${escapeHtml(t)}</span>`
             ).join('');
         };
-
-        const themeListHtml = themes.map(t => {
-            const isSel = t === binding.theme;
-            const alreadyBadge = boundThemeNames.has(t) && t !== binding.theme
-                ? '<span class="tsb-badge tsb-badge-muted">已有规则</span>' : '';
-            return `
-                <label class="tsb-check-item ${isSel ? 'is-selected' : ''}" data-search="${escapeHtml(t.toLowerCase())}">
-                    <input type="radio" name="tsb-ed-theme-radio" class="tsb-ed-theme-radio" value="${escapeHtml(t)}" ${isSel ? 'checked' : ''}>
-                    <span style="flex:1;">${escapeHtml(t)}</span>
-                    ${alreadyBadge}
-                </label>
-            `;
-        }).join('');
 
         let scriptChecklistHtml = '';
         if (globalTrees.length === 0) {
@@ -1637,11 +1991,6 @@
                 </label>
             `).join('');
 
-        const initialBgOptions = `<option value="">（不修改背景）</option>` +
-            (cachedBackgrounds.length > 0
-                ? cachedBackgrounds.map(bg => `<option value="${escapeHtml(bg)}" ${bg === binding.background ? 'selected' : ''}>${escapeHtml(bg)}</option>`).join('')
-                : (binding.background ? `<option value="${escapeHtml(binding.background)}" selected>${escapeHtml(binding.background)}</option>` : '<option value="" disabled>正在加载背景列表...</option>'));
-
         $slot.html(`
             <div class="tsb-form-section" id="tsb-binding-editor">
                 <div class="tsb-card-title" style="margin-bottom:10px;">
@@ -1650,9 +1999,13 @@
                 </div>
 
                 <div class="tsb-field">
-                    <label>1. 选择美化主题（必选，支持搜索） <span class="tsb-badge tsb-badge-accent" id="tsb-ed-theme-preview">${escapeHtml(binding.theme || '未选择')}</span></label>
-                    <input type="text" class="tsb-input" id="tsb-ed-theme-filter" placeholder="输入关键词搜索美化主题...">
-                    <div class="tsb-checklist" id="tsb-ed-theme-list" style="max-height:145px;">${themeListHtml}</div>
+                    <label style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span>1. 选择美化主题（必选）</span>
+                        <span class="tsb-badge tsb-badge-accent" id="tsb-ed-theme-preview">${escapeHtml(selectedThemeValue || '未选择')}</span>
+                        <span id="tsb-ed-sg-badge"></span>
+                    </label>
+                    <input type="text" class="tsb-input" id="tsb-ed-theme-filter" placeholder="搜嘎嘎分组名或美化主题名...">
+                    <div class="tsb-checklist" id="tsb-ed-theme-list" style="max-height:185px;"></div>
                 </div>
 
                 <div class="tsb-field">
@@ -1667,8 +2020,8 @@
                 </div>
 
                 <div class="tsb-field">
-                    <label>4. 捆绑背景图（可选）</label>
-                    <select class="tsb-select" id="tsb-ed-bg">${initialBgOptions}</select>
+                    <label>4. 捆绑背景图（可选，点击「选图」看缩略图挑选）</label>
+                    <div class="tsb-bg-preview-row" id="tsb-ed-bg-preview"></div>
                 </div>
 
                 <div class="tsb-field">
@@ -1691,25 +2044,89 @@
             </div>
         `);
 
-        if (cachedBackgrounds.length === 0) {
-            fetchAllBackgroundsLazy().then(bgs => {
-                const $bgSel = $('#tsb-ed-bg');
-                if (!$bgSel.length) return;
-                const curVal = binding.background || '';
-                const opts = `<option value="">（不修改背景）</option>` + bgs.map(bg =>
-                    `<option value="${escapeHtml(bg)}" ${bg === curVal ? 'selected' : ''}>${escapeHtml(bg)}</option>`
-                ).join('');
-                $bgSel.html(opts);
-            });
-        }
-
         const $ed = $slot.find('#tsb-binding-editor');
 
+        // 渲染主题列表（自动联动嘎嘎分组）
+        const renderThemeList = (filterText = '') => {
+            const res = buildThemePickerHtml({
+                allThemes: themes,
+                selectedSet: new Set(selectedThemeValue ? [selectedThemeValue] : []),
+                inputType: 'radio',
+                inputName: 'tsb-ed-theme-radio',
+                inputClass: 'tsb-ed-theme-radio',
+                searchQuery: filterText,
+                expandedGroupSet: expandedSgSet,
+                boundThemeNames,
+                currentTheme,
+                showRuleBadge: true,
+            });
+            $ed.find('#tsb-ed-sg-badge').html(
+                res.detected
+                    ? `<span class="tsb-badge tsb-badge-accent"><i class="fa-solid fa-layer-group"></i> 已同步嘎嘎分组 (${res.groupCount} 组)</span>`
+                    : ''
+            );
+            $ed.find('#tsb-ed-theme-list').html(res.html);
+        };
+
+        // 渲染背景图预览条
+        const renderBgPreview = () => {
+            const $box = $ed.find('#tsb-ed-bg-preview');
+            if (selectedBgValue) {
+                const thumb = getBgThumbUrl(selectedBgValue);
+                const full = getBgFullUrl(selectedBgValue);
+                const shortName = selectedBgValue.split('/').pop() || selectedBgValue;
+                $box.html(`
+                    <img class="tsb-bg-mini-thumb" src="${escapeHtml(thumb)}" data-fallback="${escapeHtml(full)}" alt="${escapeHtml(shortName)}" onerror="if(this.dataset.fallback && !this.dataset.retried){this.dataset.retried='1';this.src=this.dataset.fallback;}">
+                    <span style="flex:1; min-width:100px; font-size:12.5px; word-break:break-all;">${escapeHtml(shortName)}</span>
+                    <button type="button" class="tsb-btn-primary tsb-btn-sm" id="tsb-ed-pick-bg-btn"><i class="fa-solid fa-images"></i> 换图</button>
+                    <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-ed-clear-bg-btn">清除</button>
+                `);
+            } else {
+                $box.html(`
+                    <span class="tsb-hint" style="flex:1;">未选择背景（切换主题时不改背景）</span>
+                    <button type="button" class="tsb-btn-primary tsb-btn-sm" id="tsb-ed-pick-bg-btn"><i class="fa-solid fa-images"></i> 看图选择背景</button>
+                `);
+            }
+        };
+
+        renderThemeList('');
+        renderBgPreview();
+
+        $ed.on('click', '.tsb-sg-head', function () {
+            const $g = $(this).closest('.tsb-sg-group');
+            const name = String($g.data('sg-name') || '');
+            if ($g.hasClass('is-collapsed')) {
+                expandedSgSet.add(name);
+                $g.removeClass('is-collapsed');
+                $(this).find('.fa-chevron-right').removeClass('fa-chevron-right').addClass('fa-chevron-down');
+            } else {
+                expandedSgSet.delete(name);
+                $g.addClass('is-collapsed');
+                $(this).find('.fa-chevron-down').removeClass('fa-chevron-down').addClass('fa-chevron-right');
+            }
+        });
+
         $ed.on('change', '.tsb-ed-theme-radio', function () {
-            const val = this.value;
+            selectedThemeValue = this.value;
             $ed.find('#tsb-ed-theme-list .tsb-check-item').removeClass('is-selected');
             $(this).closest('.tsb-check-item').addClass('is-selected');
-            $ed.find('#tsb-ed-theme-preview').text(val);
+            $ed.find('#tsb-ed-theme-preview').text(selectedThemeValue);
+        });
+
+        $ed.find('#tsb-ed-theme-filter').on('input', function () {
+            renderThemeList(String($(this).val() || ''));
+        });
+
+        $ed.on('click', '#tsb-ed-pick-bg-btn', () => {
+            openVisualBgPicker(selectedBgValue, (picked) => {
+                selectedBgValue = picked;
+                renderBgPreview();
+            });
+        });
+
+        $ed.on('click', '#tsb-ed-clear-bg-btn', () => {
+            selectedBgValue = '';
+            renderBgPreview();
         });
 
         const bindFilter = (inputSel, listSel) => {
@@ -1722,7 +2139,6 @@
             });
         };
 
-        bindFilter('#tsb-ed-theme-filter', '#tsb-ed-theme-list');
         bindFilter('#tsb-ed-script-filter', '#tsb-ed-script-list');
         bindFilter('#tsb-ed-char-filter', '#tsb-ed-char-list');
 
@@ -1732,10 +2148,10 @@
         });
 
         $ed.find('#tsb-ed-save').on('click', () => {
-            const theme = String($ed.find('.tsb-ed-theme-radio:checked').val() || '').trim();
+            const theme = selectedThemeValue.trim();
             if (!theme) { notify('请先选择一个美化主题', 'warning'); return; }
             const scriptIds = $ed.find('.tsb-ed-script-cb:checked').toArray().map(el => el.value);
-            const background = String($ed.find('#tsb-ed-bg').val() || '');
+            const background = selectedBgValue;
             const characters = $ed.find('.tsb-ed-char-cb:checked').toArray().map(el => el.value);
             const sourceUrl = String($ed.find('#tsb-ed-source-url').val() || '').trim();
             const note = String($ed.find('#tsb-ed-note').val() || '').trim();
@@ -1801,7 +2217,7 @@
                     <option value="enabled" ${modalState.groupFilter === 'enabled' ? 'selected' : ''}>筛选：仅已启用</option>
                     <option value="ungrouped" ${modalState.groupFilter === 'ungrouped' ? 'selected' : ''}>筛选：仅未分组</option>
                 </select>
-                <select class="tsb-select" id="tsb-grp-sort" title="导入时间：新导入脚本记录精确时间，旧脚本按原导入先后顺序">
+                <select class="tsb-select" id="tsb-grp-sort">
                     <option value="original" ${settings.groupSort === 'original' ? 'selected' : ''}>排序：助手原顺序</option>
                     <option value="name_asc" ${settings.groupSort === 'name_asc' ? 'selected' : ''}>排序：首字母 A→Z</option>
                     <option value="name_desc" ${settings.groupSort === 'name_desc' ? 'selected' : ''}>排序：首字母 Z→A</option>
@@ -1816,6 +2232,9 @@
                 <button type="button" class="tsb-btn-primary tsb-btn-sm" id="tsb-smart-group-btn" title="自动识别括号标签、分隔符前缀、版本号和共同前缀；不会动已📌手动固定的脚本">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> 智能整理
                 </button>
+                <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-pack-default-btn" title="把所有散落的未分组脚本收进「📦 默认分组」折叠起来">
+                    <i class="fa-solid fa-box-archive"></i> 收纳未分组
+                </button>
                 <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-new-folder-btn">
                     <i class="fa-solid fa-folder-plus"></i> 新建分组
                 </button>
@@ -1823,7 +2242,7 @@
                     <i class="fa-solid fa-list-check"></i> ${modalState.batchMode ? '退出批量' : '批量整理'}
                 </button>
                 ${target === 'global' ? `
-                    <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-auto-group-btn" title="将已绑定给美化主题的脚本自动归入对应的主题文件夹">
+                    <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-auto-group-btn">
                         <i class="fa-solid fa-brush"></i> 按主题归组
                     </button>
                 ` : ''}
@@ -1835,7 +2254,7 @@
             <div id="tsb-groups-list"></div>
         `);
 
-        $('#tsb-footer-status').text('📌 图钉=手动固定，智能整理不覆盖 · 可点「绑美化」');
+        $('#tsb-footer-status').text('📌 图钉=手动固定 · 📦 默认分组让酒馆助手更清爽');
 
         renderGroupsListOnly();
 
@@ -1866,9 +2285,11 @@
         });
 
         $body.find('#tsb-smart-group-btn').on('click', () => {
-            if (smartAutoGroupScripts(target)) {
-                renderGroupsListOnly();
-            }
+            if (smartAutoGroupScripts(target)) renderGroupsListOnly();
+        });
+
+        $body.find('#tsb-pack-default-btn').on('click', () => {
+            if (packUngroupedIntoDefaultFolder(target, { silent: false })) renderGroupsListOnly();
         });
 
         $body.find('#tsb-sync-sort-native-btn').on('click', () => {
@@ -1907,7 +2328,6 @@
             renderGroupsListOnly();
         });
 
-        // 事件委托
         $body.find('#tsb-groups-list')
             .on('click', '.tsb-folder-toggle-collapse', function () {
                 const fid = $(this).data('folder-id');
@@ -2171,22 +2591,24 @@
         }
 
         const visibleRoot = sortScriptItems(rootScripts.filter(matchScript), sortMode, { scriptToThemes });
-        html += `
-            <div class="tsb-folder-block">
-                <div class="tsb-folder-head" style="cursor:default;">
-                    <div class="tsb-folder-left">
-                        <i class="fa-solid fa-inbox" style="opacity:0.75;"></i>
-                        <span class="tsb-folder-name">未分组脚本</span>
-                        <span class="tsb-badge tsb-badge-muted">${visibleRoot.length}</span>
+        if (visibleRoot.length > 0 || modalState.groupFilter === 'ungrouped') {
+            html += `
+                <div class="tsb-folder-block">
+                    <div class="tsb-folder-head" style="cursor:default;">
+                        <div class="tsb-folder-left">
+                            <i class="fa-solid fa-inbox" style="opacity:0.75;"></i>
+                            <span class="tsb-folder-name">未分组脚本（散落在外）</span>
+                            <span class="tsb-badge tsb-badge-muted">${visibleRoot.length}</span>
+                        </div>
+                    </div>
+                    <div class="tsb-folder-body">
+                        ${visibleRoot.length > 0
+                            ? visibleRoot.map(s => renderScriptRow(s, null)).join('')
+                            : '<div class="tsb-hint" style="padding:6px 4px;">没有散落在外的脚本，全部都已整齐收纳！</div>'}
                     </div>
                 </div>
-                <div class="tsb-folder-body">
-                    ${visibleRoot.length > 0
-                        ? visibleRoot.map(s => renderScriptRow(s, null)).join('')
-                        : '<div class="tsb-hint" style="padding:6px 4px;">没有未分组的脚本，超整洁！</div>'}
-                </div>
-            </div>
-        `;
+            `;
+        }
 
         if (modalState.batchMode) {
             html += `
@@ -2227,8 +2649,30 @@
 
             <div class="tsb-setting-row">
                 <div>
+                    <strong>未分组脚本自动收进「📦 默认分组」（推荐开启）</strong>
+                    <div class="tsb-hint">开启后，打开酒馆助手或执行智能整理时，自动将散落的未分组脚本收进折叠的「📦 默认分组」，点开酒馆助手不再满屏乱飘。</div>
+                </div>
+                <label class="tsb-switch">
+                    <input type="checkbox" id="tsb-set-pack-default" ${s.packUngroupedToDefault ? 'checked' : ''}>
+                    <span class="tsb-slider"></span>
+                </label>
+            </div>
+
+            <div class="tsb-setting-row">
+                <div>
+                    <strong>与「嘎嘎资源分组」联动显示美化主题</strong>
+                    <div class="tsb-hint">选择/搜索美化主题时，自动读取嘎嘎资源分组分好的主题文件夹，支持折叠展开与按分组搜索。</div>
+                </div>
+                <label class="tsb-switch">
+                    <input type="checkbox" id="tsb-set-link-sg" ${s.linkSmartGroups ? 'checked' : ''}>
+                    <span class="tsb-slider"></span>
+                </label>
+            </div>
+
+            <div class="tsb-setting-row">
+                <div>
                     <strong>在酒馆助手原生页面显示分组与排序条</strong>
-                    <div class="tsb-hint">开启后，在酒馆助手扩展的脚本库上方直接显示「首字母 / 导入时间排序」和「智能分组」快捷条；关闭后立即隐藏，不留残留。</div>
+                    <div class="tsb-hint">在酒馆助手脚本库上方直接显示「排序」「收纳未分组」「智能分组」快捷条；关闭后立即隐藏。</div>
                 </div>
                 <label class="tsb-switch">
                     <input type="checkbox" id="tsb-set-show-th" ${s.showInTavernHelper ? 'checked' : ''}>
@@ -2302,9 +2746,15 @@
             </div>
         `);
 
-        $('#tsb-footer-status').text('v1.2.0 · 零全局观察器，轻量不卡酒馆');
+        $('#tsb-footer-status').text('v1.3.0 · 缩略图懒加载 + 零全局观察器，丝滑不卡');
 
         $body.find('#tsb-set-enabled').on('change', function () { s.enabled = $(this).is(':checked'); saveSettings(); });
+        $body.find('#tsb-set-pack-default').on('change', function () {
+            s.packUngroupedToDefault = $(this).is(':checked');
+            saveSettings();
+            if (s.packUngroupedToDefault) packUngroupedIntoDefaultFolder('global', { silent: false });
+        });
+        $body.find('#tsb-set-link-sg').on('change', function () { s.linkSmartGroups = $(this).is(':checked'); saveSettings(); });
         $body.find('#tsb-set-show-th').on('change', function () {
             s.showInTavernHelper = $(this).is(':checked');
             saveSettings();
@@ -2337,7 +2787,7 @@
                     <div class="inline-drawer-content" id="tsb_drawer_content">
                         <div class="tsb-inline-card">
                             <div class="tsb-hint">
-                                美化主题与酒馆助手脚本一键捆绑联动；支持智能分组、首字母/导入时间排序，并可选嵌入酒馆助手原生页面。
+                                美化主题与酒馆助手脚本一键捆绑联动；支持未分组自动收进默认分组、看图选背景，并联动嘎嘎资源分组。
                             </div>
                             <div class="tsb-inline-row">
                                 <button type="button" class="tsb-btn-primary" id="tsb-open-bindings-btn">
@@ -2386,15 +2836,12 @@
         mountExtensionSettingsUI();
         mountWandButton();
 
-        // 首次记录现有脚本顺序时间戳，为“导入时间排序”打基准
         if (isTavernHelperReady()) {
             getScriptTreesSafe('global', false);
         }
 
-        // 监听美化主题下拉框切换
         $(document).off('change.tsb', '#themes').on('change.tsb', '#themes', onThemeDropdownChanged);
 
-        // 轻量按需挂载酒馆助手原生页面工具条：仅当用户点击扩展设置区时检查，零 MutationObserver
         $('#extensions_settings, #extensions_settings2')
             .off('click.tsb_th')
             .on('click.tsb_th', scheduleTavernHelperInject);
@@ -2405,7 +2852,7 @@
             ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, onChatChanged);
         }
 
-        console.log('[ThemeScriptBinder] 主题脚本管家 v1.2.0 已加载');
+        console.log('[ThemeScriptBinder] 主题脚本管家 v1.3.0 已加载');
     }
 
     jQuery(() => {
