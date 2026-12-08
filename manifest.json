@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "Custom Extension",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "homePage": "",
   "auto_update": false,
-  "description": "美化主题与酒馆助手脚本一键捆绑联动；支持未分组脚本收进默认分组、可视化缩略图选背景、自动读取嘎嘎资源分组(SmartGroups)的美化分组，以及首字母/导入时间排序。"
+  "description": "极简相册美学 UI，自动适配当前酒馆浅色/深色美化配色；支持多套独立美化方案共用同一底主题防冲突、修复嘎嘎分组滚动与展示、看图选背景、智能分组与首字母/导入时间排序。"
 }

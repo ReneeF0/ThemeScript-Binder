@@ -1,37 +1,96 @@
-/* Theme & Script Binder (主题脚本管家) v1.3.0 - 轻量高性能 & 移动端安全区适配 */
+/* ==========================================================================
+   Theme & Script Binder (主题脚本管家) v1.4.0
+   极简清透相册美学 · 自动适配当前酒馆浅色/深色主题色 · 零 GPU 模糊轻量架构
+   ========================================================================== */
+
+/* ---- 主题色自适应变量（深色默认） ---- */
+#tsb-modal-overlay,
+.tsb-submodal-overlay,
+.tsb-th-inject-bar,
+#tsb_settings_root {
+    --tsb-accent: var(--SmartThemeQuoteColor, #7c9eff);
+    --tsb-text: var(--SmartThemeBodyColor, #eceef2);
+    --tsb-text-sub: color-mix(in srgb, var(--tsb-text) 64%, transparent);
+    --tsb-modal-bg: color-mix(in srgb, var(--tsb-accent) 6%, #181920 94%);
+    --tsb-surface: color-mix(in srgb, var(--tsb-accent) 7%, #22242e 93%);
+    --tsb-surface-2: color-mix(in srgb, var(--tsb-accent) 11%, #272a36 89%);
+    --tsb-input-bg: color-mix(in srgb, var(--tsb-text) 6%, #14151b 94%);
+    --tsb-border: color-mix(in srgb, var(--tsb-text) 12%, transparent);
+    --tsb-border-accent: color-mix(in srgb, var(--tsb-accent) 48%, transparent);
+    --tsb-accent-soft: color-mix(in srgb, var(--tsb-accent) 18%, transparent);
+    --tsb-accent-soft-hover: color-mix(in srgb, var(--tsb-accent) 28%, transparent);
+    --tsb-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+    --tsb-card-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+    --tsb-danger: #f27474;
+    --tsb-danger-soft: rgba(242, 116, 116, 0.15);
+    --tsb-warn: #f0b849;
+    --tsb-warn-soft: rgba(240, 184, 73, 0.16);
+    --tsb-radius-lg: 18px;
+    --tsb-radius-md: 12px;
+    --tsb-radius-sm: 9px;
+    --tsb-radius-pill: 999px;
+}
+
+/* ---- 浅色美化自动适配（如粉色、奶油白、莫兰迪浅色主题） ---- */
+#tsb-modal-overlay[data-tsb-mode="light"],
+.tsb-submodal-overlay[data-tsb-mode="light"],
+.tsb-th-inject-bar[data-tsb-mode="light"],
+#tsb_settings_root[data-tsb-mode="light"] {
+    --tsb-text: var(--SmartThemeBodyColor, #3a3238);
+    --tsb-text-sub: color-mix(in srgb, var(--tsb-text) 60%, transparent);
+    --tsb-modal-bg: color-mix(in srgb, var(--tsb-accent) 7%, #fcfafc 93%);
+    --tsb-surface: color-mix(in srgb, var(--tsb-accent) 4%, #ffffff 96%);
+    --tsb-surface-2: color-mix(in srgb, var(--tsb-accent) 10%, #faf6f8 90%);
+    --tsb-input-bg: #ffffff;
+    --tsb-border: color-mix(in srgb, var(--tsb-accent) 22%, rgba(0, 0, 0, 0.08));
+    --tsb-border-accent: color-mix(in srgb, var(--tsb-accent) 55%, transparent);
+    --tsb-accent-soft: color-mix(in srgb, var(--tsb-accent) 15%, transparent);
+    --tsb-accent-soft-hover: color-mix(in srgb, var(--tsb-accent) 25%, transparent);
+    --tsb-shadow: 0 20px 50px rgba(40, 20, 30, 0.18);
+    --tsb-card-shadow: 0 2px 10px rgba(40, 20, 30, 0.05);
+    --tsb-danger: #d9536f;
+    --tsb-danger-soft: rgba(217, 83, 111, 0.12);
+    --tsb-warn: #b87a00;
+    --tsb-warn-soft: rgba(235, 175, 45, 0.18);
+}
+
+/* ---- 扩展面板入口卡片 ---- */
 #tsb_drawer_content {
-    padding: 6px 2px;
+    padding: 8px 2px;
 }
 
 .tsb-inline-card {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--SmartThemeBlurTintColor, rgba(20, 20, 25, 0.45));
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--tsb-radius-md);
+    background: var(--tsb-surface);
+    border: 1px solid var(--tsb-border);
+    box-shadow: var(--tsb-card-shadow);
 }
 
 .tsb-inline-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
-/* 注入到酒馆助手原生页面的轻量分组与排序条 */
+/* ---- 注入到酒馆助手原生页面的清透胶囊工具条 ---- */
 .tsb-th-inject-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
-    padding: 6px 8px;
-    margin: 4px 0 6px 0;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 10%, rgba(0, 0, 0, 0.22));
-    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 40%, transparent);
+    gap: 6px;
+    padding: 7px 10px;
+    margin: 6px 0 8px 0;
+    border-radius: var(--tsb-radius-md);
+    background: var(--tsb-surface);
+    border: 1px solid var(--tsb-border);
+    box-shadow: var(--tsb-card-shadow);
+    color: var(--tsb-text);
     font-size: 12px;
 }
 
@@ -39,58 +98,71 @@
     font-weight: 700;
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    margin-right: 2px;
-    opacity: 0.92;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: var(--tsb-radius-pill);
+    background: var(--tsb-accent-soft);
+    color: var(--tsb-text);
+    font-size: 11.5px;
 }
 
 .tsb-th-inject-bar select {
-    background: rgba(0, 0, 0, 0.32);
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
-    color: var(--SmartThemeBodyColor, #eee);
-    border-radius: 5px;
-    padding: 3px 6px;
+    background: var(--tsb-input-bg);
+    border: 1px solid var(--tsb-border);
+    color: var(--tsb-text);
+    border-radius: var(--tsb-radius-pill);
+    padding: 4px 10px;
     font-size: 11.5px;
-    max-width: 150px;
+    max-width: 145px;
+    outline: none;
 }
 
 .tsb-th-inject-bar button {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 3px 7px;
-    border-radius: 5px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.2));
-    background: rgba(255, 255, 255, 0.07);
-    color: var(--SmartThemeBodyColor, #eee);
+    padding: 4px 10px;
+    border-radius: var(--tsb-radius-pill);
+    border: 1px solid var(--tsb-border);
+    background: var(--tsb-surface-2);
+    color: var(--tsb-text);
     font-size: 11.5px;
+    font-weight: 500;
     cursor: pointer;
     line-height: 1.3;
+    transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .tsb-th-inject-bar button:hover {
-    background: rgba(255, 255, 255, 0.16);
+    background: var(--tsb-accent-soft);
+    border-color: var(--tsb-border-accent);
 }
 
+/* ---- 通用精致按钮 ---- */
 .tsb-btn-primary {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    padding: 7px 12px;
-    border-radius: 6px;
-    border: 1px solid var(--SmartThemeQuoteColor, #6ea8fe);
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 22%, transparent);
-    color: var(--SmartThemeBodyColor, #eee);
+    gap: 6px;
+    padding: 7px 14px;
+    border-radius: var(--tsb-radius-pill);
+    border: 1px solid var(--tsb-border-accent);
+    background: var(--tsb-accent-soft);
+    color: var(--tsb-text);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+    transition: background 0.15s ease, transform 0.1s ease;
 }
 
 .tsb-btn-primary:hover {
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 34%, transparent);
+    background: var(--tsb-accent-soft-hover);
+}
+
+.tsb-btn-primary:active {
+    transform: scale(0.97);
 }
 
 .tsb-btn {
@@ -98,179 +170,210 @@
     align-items: center;
     justify-content: center;
     gap: 5px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--SmartThemeBodyColor, #eee);
+    padding: 6px 12px;
+    border-radius: var(--tsb-radius-pill);
+    border: 1px solid var(--tsb-border);
+    background: var(--tsb-surface);
+    color: var(--tsb-text);
     font-size: 12.5px;
+    font-weight: 500;
     cursor: pointer;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
+    transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .tsb-btn:hover {
-    background: rgba(255, 255, 255, 0.13);
+    background: var(--tsb-surface-2);
+    border-color: var(--tsb-border-accent);
+}
+
+.tsb-btn-icon {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
 }
 
 .tsb-btn-danger {
-    border-color: rgba(235, 87, 87, 0.55);
-    color: #ff8a8a;
+    border-color: color-mix(in srgb, var(--tsb-danger) 40%, transparent);
+    color: var(--tsb-danger);
+    background: var(--tsb-danger-soft);
 }
 
 .tsb-btn-danger:hover {
-    background: rgba(235, 87, 87, 0.22);
+    background: color-mix(in srgb, var(--tsb-danger) 24%, transparent);
 }
 
 .tsb-btn-sm {
-    padding: 4px 8px;
+    padding: 5px 10px;
     font-size: 12px;
 }
 
 .tsb-btn-link {
-    border-color: rgba(110, 223, 246, 0.45);
-    color: #8ee8fa;
+    border-color: var(--tsb-border-accent);
+    color: var(--tsb-text);
+    background: var(--tsb-accent-soft);
 }
 
 .tsb-btn-pin.is-pinned {
-    border-color: rgba(255, 218, 106, 0.65);
-    background: rgba(255, 218, 106, 0.18);
-    color: #ffda6a;
+    border-color: color-mix(in srgb, var(--tsb-warn) 65%, transparent);
+    background: var(--tsb-warn-soft);
+    color: var(--tsb-warn);
 }
 
-/* 主弹窗遮罩：不使用耗 GPU 的 backdrop-filter */
+/* ---- 主弹窗外壳（无 backdrop-filter，保证手机丝滑不发热） ---- */
 #tsb-modal-overlay {
     position: fixed;
     inset: 0;
     z-index: 9999;
-    background: rgba(0, 0, 0, 0.72);
+    background: rgba(15, 12, 18, 0.56);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: max(calc(env(safe-area-inset-top, 0px) + 12px), 16px)
+    padding: max(calc(env(safe-area-inset-top, 0px) + 12px), 18px)
              max(calc(env(safe-area-inset-right, 0px) + 10px), 12px)
-             max(calc(env(safe-area-inset-bottom, 0px) + 12px), 16px)
+             max(calc(env(safe-area-inset-bottom, 0px) + 12px), 18px)
              max(calc(env(safe-area-inset-left, 0px) + 10px), 12px);
     box-sizing: border-box;
 }
 
 #tsb-modal {
     width: min(860px, 100%);
-    height: min(86dvh, 780px);
+    height: min(86dvh, 800px);
     max-height: 100%;
     display: flex;
     flex-direction: column;
-    border-radius: 12px;
+    border-radius: var(--tsb-radius-lg);
     overflow: hidden;
-    background: var(--SmartThemeBlurTintColor, #1a1b20);
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-    color: var(--SmartThemeBodyColor, #ececec);
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
+    background: var(--tsb-modal-bg);
+    border: 1px solid var(--tsb-border);
+    color: var(--tsb-text);
+    box-shadow: var(--tsb-shadow);
 }
 
 .tsb-modal-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 11px 14px;
-    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background: rgba(0, 0, 0, 0.22);
+    padding: 14px 18px 10px 18px;
+    background: var(--tsb-modal-bg);
     flex-shrink: 0;
 }
 
 .tsb-modal-title {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 15px;
+    gap: 9px;
+    font-size: 16px;
     font-weight: 700;
+    letter-spacing: 0.2px;
+}
+
+.tsb-modal-title i {
+    color: var(--tsb-accent);
+}
+
+/* 分段胶囊导航栏（相册/iOS 极简风） */
+.tsb-tabs-wrap {
+    padding: 2px 16px 12px 16px;
+    border-bottom: 1px solid var(--tsb-border);
+    background: var(--tsb-modal-bg);
+    flex-shrink: 0;
 }
 
 .tsb-tabs {
     display: flex;
-    gap: 6px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background: rgba(0, 0, 0, 0.12);
-    flex-shrink: 0;
-    overflow-x: auto;
+    gap: 4px;
+    padding: 4px;
+    border-radius: var(--tsb-radius-pill);
+    background: var(--tsb-surface-2);
+    border: 1px solid var(--tsb-border);
 }
 
 .tsb-tab {
-    padding: 7px 13px;
-    border-radius: 7px;
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border-radius: var(--tsb-radius-pill);
     border: 1px solid transparent;
     background: transparent;
-    color: var(--SmartThemeBodyColor, #ccc);
+    color: var(--tsb-text-sub);
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
     white-space: nowrap;
-    opacity: 0.78;
+    transition: all 0.16s ease;
 }
 
 .tsb-tab.active {
-    opacity: 1;
-    border-color: var(--SmartThemeQuoteColor, #6ea8fe);
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 20%, transparent);
+    color: var(--tsb-text);
+    background: var(--tsb-surface);
+    border-color: var(--tsb-border-accent);
+    box-shadow: var(--tsb-card-shadow);
 }
 
 .tsb-modal-body {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
-    padding: 12px;
+    padding: 14px 16px;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
+    touch-action: pan-y;
 }
 
 .tsb-modal-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 9px 14px;
-    border-top: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.12));
-    background: rgba(0, 0, 0, 0.22);
+    gap: 10px;
+    padding: 10px 16px;
+    border-top: 1px solid var(--tsb-border);
+    background: var(--tsb-surface);
     flex-shrink: 0;
 }
 
 .tsb-footer-close-btn {
     min-width: 96px;
-    padding: 8px 16px;
+    padding: 8px 18px;
     font-size: 13px;
     font-weight: 600;
 }
 
-/* Toolbar & Inputs */
+/* ---- 工具条与输入框 ---- */
 .tsb-toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 7px;
-    margin-bottom: 10px;
+    gap: 8px;
+    margin-bottom: 12px;
 }
 
 .tsb-input,
 .tsb-select {
-    background: rgba(0, 0, 0, 0.3);
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.18));
-    color: var(--SmartThemeBodyColor, #eee);
-    border-radius: 6px;
-    padding: 6px 10px;
+    background: var(--tsb-input-bg);
+    border: 1px solid var(--tsb-border);
+    color: var(--tsb-text);
+    border-radius: var(--tsb-radius-sm);
+    padding: 8px 12px;
     font-size: 13px;
     outline: none;
     box-sizing: border-box;
     max-width: 100%;
+    transition: border-color 0.15s ease;
+}
+
+.tsb-input::placeholder {
+    color: var(--tsb-text-sub);
 }
 
 .tsb-input:focus,
 .tsb-select:focus {
-    border-color: var(--SmartThemeQuoteColor, #6ea8fe);
-}
-
-.tsb-select option {
-    background: #1e2028;
-    color: #eee;
+    border-color: var(--tsb-accent);
 }
 
 .tsb-search-wrap {
@@ -281,46 +384,69 @@
 
 .tsb-search-wrap input {
     width: 100%;
-    padding-left: 28px;
+    padding-left: 32px;
+    border-radius: var(--tsb-radius-pill);
 }
 
 .tsb-search-wrap i {
     position: absolute;
-    left: 9px;
+    left: 12px;
     top: 50%;
     transform: translateY(-50%);
-    opacity: 0.6;
+    color: var(--tsb-text-sub);
     font-size: 12px;
     pointer-events: none;
 }
 
-/* Cards & Lists */
+/* ---- 方案卡片（清爽留白、柔和层次） ---- */
 .tsb-card {
-    border-radius: 10px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-    background: rgba(255, 255, 255, 0.035);
-    padding: 11px;
-    margin-bottom: 9px;
+    border-radius: var(--tsb-radius-md);
+    border: 1px solid var(--tsb-border);
+    background: var(--tsb-surface);
+    padding: 13px 14px;
+    margin-bottom: 10px;
+    box-shadow: var(--tsb-card-shadow);
     content-visibility: auto;
-    contain-intrinsic-size: 0 92px;
+    contain-intrinsic-size: 0 98px;
 }
 
 .tsb-card.is-current {
-    border-color: var(--SmartThemeQuoteColor, #6ea8fe);
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 10%, rgba(255, 255, 255, 0.03));
+    border-color: var(--tsb-border-accent);
+    background: color-mix(in srgb, var(--tsb-accent) 9%, var(--tsb-surface) 91%);
 }
 
 .tsb-card-header {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
 }
 
+.tsb-card-title-col {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+
 .tsb-card-title {
-    font-size: 14px;
+    font-size: 14.5px;
     font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.tsb-card-title i {
+    color: var(--tsb-accent);
+}
+
+.tsb-card-sub {
+    font-size: 12px;
+    color: var(--tsb-text-sub);
     display: flex;
     align-items: center;
     gap: 6px;
@@ -330,232 +456,264 @@
 .tsb-badges {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
-    margin-top: 7px;
+    gap: 6px;
+    margin-top: 9px;
 }
 
 .tsb-badge {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 7px;
-    border-radius: 999px;
+    padding: 3px 9px;
+    border-radius: var(--tsb-radius-pill);
     font-size: 11.5px;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: var(--tsb-surface-2);
+    border: 1px solid var(--tsb-border);
+    color: var(--tsb-text);
     max-width: 100%;
     word-break: break-word;
 }
 
 .tsb-badge-accent {
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 22%, transparent);
-    border-color: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 50%, transparent);
+    background: var(--tsb-accent-soft);
+    border-color: var(--tsb-border-accent);
+    font-weight: 600;
 }
 
 .tsb-badge-warn {
-    background: rgba(255, 193, 7, 0.16);
-    border-color: rgba(255, 193, 7, 0.45);
-    color: #ffd86b;
+    background: var(--tsb-warn-soft);
+    border-color: color-mix(in srgb, var(--tsb-warn) 45%, transparent);
+    color: var(--tsb-warn);
 }
 
 .tsb-badge-muted {
-    opacity: 0.72;
+    color: var(--tsb-text-sub);
 }
 
-/* Editor Form */
+/* ---- 编辑表单卡片 ---- */
 .tsb-form-section {
-    border-radius: 10px;
-    border: 1px solid var(--SmartThemeQuoteColor, #6ea8fe);
-    background: rgba(0, 0, 0, 0.24);
-    padding: 12px;
-    margin-bottom: 12px;
+    border-radius: var(--tsb-radius-md);
+    border: 1px solid var(--tsb-border-accent);
+    background: var(--tsb-surface);
+    padding: 15px;
+    margin-bottom: 14px;
+    box-shadow: var(--tsb-card-shadow);
 }
 
 .tsb-field {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin-bottom: 10px;
+    gap: 6px;
+    margin-bottom: 13px;
 }
 
-.tsb-field label {
+.tsb-field > label {
     font-size: 12.5px;
     font-weight: 600;
-    opacity: 0.92;
+    color: var(--tsb-text);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
 }
 
+/* 关键修复：使用 display: block 而非 flex column，彻底解决 21 组被 Flexbox 压扁无法滚动的 Bug！ */
 .tsb-checklist {
-    max-height: 195px;
+    display: block;
+    max-height: 220px;
     overflow-y: auto;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-    border-radius: 6px;
-    padding: 5px;
-    background: rgba(0, 0, 0, 0.22);
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
+    overflow-x: hidden;
+    border: 1px solid var(--tsb-border);
+    border-radius: var(--tsb-radius-sm);
+    padding: 6px;
+    background: var(--tsb-surface-2);
     -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    box-sizing: border-box;
 }
 
 .tsb-check-item {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 5px 7px;
-    border-radius: 5px;
+    gap: 8px;
+    padding: 7px 9px;
+    margin-bottom: 3px;
+    border-radius: 8px;
     cursor: pointer;
     font-size: 12.5px;
     flex-wrap: wrap;
+    border: 1px solid transparent;
+    transition: background 0.12s ease;
+    box-sizing: border-box;
+}
+
+.tsb-check-item:last-child {
+    margin-bottom: 0;
 }
 
 .tsb-check-item:hover {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--tsb-surface);
 }
 
 .tsb-check-item.is-selected {
-    background: color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 20%, transparent);
-    border: 1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #6ea8fe) 45%, transparent);
+    background: var(--tsb-accent-soft);
+    border-color: var(--tsb-border-accent);
+    font-weight: 600;
 }
 
 .tsb-check-item input[type="checkbox"],
 .tsb-check-item input[type="radio"] {
     margin: 0;
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
     flex-shrink: 0;
+    accent-color: var(--tsb-accent);
 }
 
-/* 嘎嘎资源分组联动：可折叠主题分组 */
+/* ---- 嘎嘎资源分组折叠手风琴（清透精致 + 绝对不被压扁） ---- */
 .tsb-sg-group {
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 6px;
-    margin-bottom: 4px;
+    display: block;
+    border: 1px solid var(--tsb-border);
+    border-radius: 10px;
+    margin-bottom: 6px;
     overflow: hidden;
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--tsb-surface);
+}
+
+.tsb-sg-group:last-child {
+    margin-bottom: 0;
 }
 
 .tsb-sg-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
-    padding: 6px 8px;
-    background: rgba(255, 255, 255, 0.05);
+    gap: 8px;
+    min-height: 36px;
+    padding: 7px 11px;
+    background: var(--tsb-surface);
     cursor: pointer;
     user-select: none;
-    font-size: 12.5px;
+    font-size: 13px;
     font-weight: 600;
+    color: var(--tsb-text);
+    box-sizing: border-box;
 }
 
 .tsb-sg-head:hover {
-    background: rgba(255, 255, 255, 0.09);
+    background: var(--tsb-accent-soft);
 }
 
 .tsb-sg-body {
-    padding: 3px 4px 4px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+    display: block;
+    padding: 4px 6px 6px 12px;
+    border-top: 1px solid var(--tsb-border);
+    background: var(--tsb-surface-2);
 }
 
 .tsb-sg-group.is-collapsed .tsb-sg-body {
     display: none;
 }
 
-/* 可视化背景图选择器 */
+/* ---- 可视化背景图选择器（相册瀑布流质感） ---- */
 .tsb-bg-preview-row {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 7px 9px;
-    border-radius: 7px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.16));
-    background: rgba(0, 0, 0, 0.25);
+    padding: 8px 10px;
+    border-radius: var(--tsb-radius-sm);
+    border: 1px solid var(--tsb-border);
+    background: var(--tsb-surface-2);
     flex-wrap: wrap;
 }
 
 .tsb-bg-mini-thumb {
-    width: 54px;
-    height: 36px;
-    border-radius: 5px;
+    width: 58px;
+    height: 38px;
+    border-radius: 7px;
     object-fit: cover;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: var(--tsb-surface);
+    border: 1px solid var(--tsb-border);
     flex-shrink: 0;
 }
 
 .tsb-bg-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(114px, 1fr));
+    gap: 9px;
     padding: 4px 2px;
 }
 
 .tsb-bg-tile {
     display: flex;
     flex-direction: column;
-    border-radius: 8px;
+    border-radius: 10px;
     overflow: hidden;
-    border: 2px solid rgba(255, 255, 255, 0.12);
-    background: rgba(0, 0, 0, 0.3);
+    border: 2px solid var(--tsb-border);
+    background: var(--tsb-surface);
     cursor: pointer;
+    box-shadow: var(--tsb-card-shadow);
     content-visibility: auto;
-    contain-intrinsic-size: 112px 104px;
+    contain-intrinsic-size: 114px 106px;
+    transition: transform 0.12s ease, border-color 0.12s ease;
 }
 
-.tsb-bg-tile:hover {
-    border-color: rgba(255, 255, 255, 0.35);
+.tsb-bg-tile:active {
+    transform: scale(0.97);
 }
 
 .tsb-bg-tile.is-selected {
-    border-color: var(--SmartThemeQuoteColor, #6ea8fe);
-    box-shadow: 0 0 0 1px var(--SmartThemeQuoteColor, #6ea8fe);
+    border-color: var(--tsb-accent);
+    box-shadow: 0 0 0 2px var(--tsb-accent-soft);
 }
 
 .tsb-bg-tile img {
     width: 100%;
-    height: 76px;
+    height: 78px;
     object-fit: cover;
     display: block;
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--tsb-surface-2);
 }
 
 .tsb-bg-tile-none {
     width: 100%;
-    height: 76px;
+    height: 78px;
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 20px;
-    opacity: 0.65;
-    background: rgba(255, 255, 255, 0.04);
+    color: var(--tsb-text-sub);
+    background: var(--tsb-surface-2);
 }
 
 .tsb-bg-tile-name {
-    padding: 4px 6px;
+    padding: 5px 6px;
     font-size: 11px;
+    color: var(--tsb-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     text-align: center;
 }
 
-/* Folder & Script Grouping */
+/* ---- 脚本分组卡片 ---- */
 .tsb-folder-block {
-    border-radius: 10px;
-    border: 1px solid var(--SmartThemeBorderColor, rgba(255, 255, 255, 0.14));
-    background: rgba(255, 255, 255, 0.03);
-    margin-bottom: 9px;
+    border-radius: var(--tsb-radius-md);
+    border: 1px solid var(--tsb-border);
+    background: var(--tsb-surface);
+    margin-bottom: 10px;
     overflow: hidden;
+    box-shadow: var(--tsb-card-shadow);
 }
 
 .tsb-folder-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
-    padding: 9px 10px;
-    background: rgba(0, 0, 0, 0.18);
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--tsb-surface);
     cursor: pointer;
     user-select: none;
     flex-wrap: wrap;
@@ -564,7 +722,7 @@
 .tsb-folder-left {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     flex: 1;
 }
@@ -592,30 +750,32 @@
 }
 
 .tsb-folder-body {
-    padding: 7px;
+    padding: 8px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
+    border-top: 1px solid var(--tsb-border);
+    background: var(--tsb-surface-2);
 }
 
 .tsb-script-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 7px;
-    padding: 7px 9px;
-    border-radius: 7px;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: var(--tsb-surface);
+    border: 1px solid var(--tsb-border);
     flex-wrap: wrap;
     content-visibility: auto;
-    contain-intrinsic-size: 0 46px;
+    contain-intrinsic-size: 0 48px;
 }
 
 .tsb-script-main {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     flex: 1;
 }
@@ -640,7 +800,7 @@
 
 .tsb-script-desc {
     font-size: 11.5px;
-    opacity: 0.68;
+    color: var(--tsb-text-sub);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -650,12 +810,12 @@
 .tsb-script-ctrl {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     flex-shrink: 0;
     flex-wrap: wrap;
 }
 
-/* Batch Action Bar */
+/* ---- 批量操作悬浮条 ---- */
 .tsb-batch-bar {
     position: sticky;
     bottom: 0;
@@ -665,20 +825,20 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 9px 10px;
+    padding: 10px 12px;
     margin-top: 8px;
-    border-radius: 8px;
-    background: rgba(20, 22, 30, 0.96);
-    border: 1px solid var(--SmartThemeQuoteColor, #6ea8fe);
-    box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.4);
+    border-radius: var(--tsb-radius-md);
+    background: var(--tsb-modal-bg);
+    border: 1px solid var(--tsb-border-accent);
+    box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.18);
 }
 
-/* Sub-Modals (Quick Bind & Visual BG Picker) */
+/* ---- 二级弹窗（快捷绑美化 / 看图选背景 / 多方案选择器） ---- */
 .tsb-submodal-overlay {
     position: fixed;
     inset: 0;
     z-index: 10005;
-    background: rgba(0, 0, 0, 0.68);
+    background: rgba(15, 12, 18, 0.58);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -695,20 +855,26 @@
     max-height: 100%;
     display: flex;
     flex-direction: column;
-    border-radius: 12px;
-    background: var(--SmartThemeBlurTintColor, #1c1e26);
-    border: 1px solid var(--SmartThemeQuoteColor, #6ea8fe);
-    color: var(--SmartThemeBodyColor, #eee);
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
+    border-radius: var(--tsb-radius-lg);
+    background: var(--tsb-modal-bg);
+    border: 1px solid var(--tsb-border-accent);
+    color: var(--tsb-text);
+    box-shadow: var(--tsb-shadow);
     overflow: hidden;
 }
 
-/* Toggle Switch */
+.tsb-submodal-box.is-compact {
+    height: auto;
+    max-height: min(72dvh, 520px);
+    width: min(440px, 100%);
+}
+
+/* ---- 精致开关 ---- */
 .tsb-switch {
     position: relative;
     display: inline-block;
-    width: 34px;
-    height: 19px;
+    width: 38px;
+    height: 22px;
     flex-shrink: 0;
 }
 
@@ -722,40 +888,43 @@
     position: absolute;
     cursor: pointer;
     inset: 0;
-    background-color: rgba(255, 255, 255, 0.22);
-    border-radius: 20px;
+    background-color: color-mix(in srgb, var(--tsb-text) 20%, transparent);
+    border-radius: var(--tsb-radius-pill);
+    transition: background-color 0.16s ease;
 }
 
 .tsb-slider:before {
     position: absolute;
     content: "";
-    height: 13px;
-    width: 13px;
+    height: 16px;
+    width: 16px;
     left: 3px;
     bottom: 3px;
-    background-color: #fff;
+    background-color: #ffffff;
     border-radius: 50%;
-    transition: transform 0.15s ease;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    transition: transform 0.16s ease;
 }
 
 .tsb-switch input:checked + .tsb-slider {
-    background-color: var(--SmartThemeQuoteColor, #6ea8fe);
+    background-color: var(--tsb-accent);
 }
 
 .tsb-switch input:checked + .tsb-slider:before {
-    transform: translateX(15px);
+    transform: translateX(16px);
 }
 
 .tsb-empty {
     text-align: center;
-    padding: 24px 12px;
-    opacity: 0.72;
+    padding: 28px 14px;
+    color: var(--tsb-text-sub);
     font-size: 13px;
+    line-height: 1.6;
 }
 
 .tsb-hint {
     font-size: 12px;
-    opacity: 0.72;
+    color: var(--tsb-text-sub);
     line-height: 1.45;
 }
 
@@ -764,11 +933,12 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.035);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    margin-bottom: 8px;
+    padding: 12px 14px;
+    border-radius: var(--tsb-radius-md);
+    background: var(--tsb-surface);
+    border: 1px solid var(--tsb-border);
+    margin-bottom: 9px;
+    box-shadow: var(--tsb-card-shadow);
 }
 
 @media (max-width: 640px) {
@@ -782,7 +952,16 @@
         width: 100%;
         height: 100%;
         max-height: 100%;
-        border-radius: 14px;
+        border-radius: 16px;
+    }
+    .tsb-modal-header {
+        padding: 12px 14px 8px 14px;
+    }
+    .tsb-tabs-wrap {
+        padding: 2px 12px 10px 12px;
+    }
+    .tsb-modal-body {
+        padding: 12px;
     }
     .tsb-bg-grid {
         grid-template-columns: repeat(3, 1fr);
