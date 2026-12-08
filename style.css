@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Theme & Script Binder (主题脚本管家) v1.4.0
-   极简清透相册美学 · 自动适配当前酒馆浅色/深色主题色 · 零 GPU 模糊轻量架构
+   Theme & Script Binder (主题脚本管家) v1.5.0
+   极简清透相册美学 · 自动适配酒馆浅色/深色美化 · 零 GPU 模糊轻量架构
    ========================================================================== */
 
 /* ---- 主题色自适应变量（深色默认） ---- */
@@ -10,7 +10,7 @@
 #tsb_settings_root {
     --tsb-accent: var(--SmartThemeQuoteColor, #7c9eff);
     --tsb-text: var(--SmartThemeBodyColor, #eceef2);
-    --tsb-text-sub: color-mix(in srgb, var(--tsb-text) 64%, transparent);
+    --tsb-text-sub: color-mix(in srgb, var(--tsb-text) 62%, transparent);
     --tsb-modal-bg: color-mix(in srgb, var(--tsb-accent) 6%, #181920 94%);
     --tsb-surface: color-mix(in srgb, var(--tsb-accent) 7%, #22242e 93%);
     --tsb-surface-2: color-mix(in srgb, var(--tsb-accent) 11%, #272a36 89%);
@@ -31,13 +31,13 @@
     --tsb-radius-pill: 999px;
 }
 
-/* ---- 浅色美化自动适配（如粉色、奶油白、莫兰迪浅色主题） ---- */
+/* ---- 浅色美化自动适配 ---- */
 #tsb-modal-overlay[data-tsb-mode="light"],
 .tsb-submodal-overlay[data-tsb-mode="light"],
 .tsb-th-inject-bar[data-tsb-mode="light"],
 #tsb_settings_root[data-tsb-mode="light"] {
     --tsb-text: var(--SmartThemeBodyColor, #3a3238);
-    --tsb-text-sub: color-mix(in srgb, var(--tsb-text) 60%, transparent);
+    --tsb-text-sub: color-mix(in srgb, var(--tsb-text) 58%, transparent);
     --tsb-modal-bg: color-mix(in srgb, var(--tsb-accent) 7%, #fcfafc 93%);
     --tsb-surface: color-mix(in srgb, var(--tsb-accent) 4%, #ffffff 96%);
     --tsb-surface-2: color-mix(in srgb, var(--tsb-accent) 10%, #faf6f8 90%);
@@ -78,7 +78,7 @@
     flex-wrap: wrap;
 }
 
-/* ---- 注入到酒馆助手原生页面的清透胶囊工具条 ---- */
+/* ---- 酒馆助手原生页面清透胶囊工具条 ---- */
 .tsb-th-inject-bar {
     display: flex;
     flex-wrap: wrap;
@@ -138,7 +138,7 @@
     border-color: var(--tsb-border-accent);
 }
 
-/* ---- 通用精致按钮 ---- */
+/* ---- 通用按钮 ---- */
 .tsb-btn-primary {
     display: inline-flex;
     align-items: center;
@@ -222,7 +222,7 @@
     color: var(--tsb-warn);
 }
 
-/* ---- 主弹窗外壳（无 backdrop-filter，保证手机丝滑不发热） ---- */
+/* ---- 主弹窗外壳 ---- */
 #tsb-modal-overlay {
     position: fixed;
     inset: 0;
@@ -274,7 +274,7 @@
     color: var(--tsb-accent);
 }
 
-/* 分段胶囊导航栏（相册/iOS 极简风） */
+/* 分段胶囊导航栏 */
 .tsb-tabs-wrap {
     padding: 2px 16px 12px 16px;
     border-bottom: 1px solid var(--tsb-border);
@@ -398,7 +398,7 @@
     pointer-events: none;
 }
 
-/* ---- 方案卡片（清爽留白、柔和层次） ---- */
+/* ---- 方案卡片 ---- */
 .tsb-card {
     border-radius: var(--tsb-radius-md);
     border: 1px solid var(--tsb-border);
@@ -438,6 +438,7 @@
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    word-break: break-word;
 }
 
 .tsb-card-title i {
@@ -517,7 +518,6 @@
     flex-wrap: wrap;
 }
 
-/* 关键修复：使用 display: block 而非 flex column，彻底解决 21 组被 Flexbox 压扁无法滚动的 Bug！ */
 .tsb-checklist {
     display: block;
     max-height: 220px;
@@ -571,7 +571,7 @@
     accent-color: var(--tsb-accent);
 }
 
-/* ---- 嘎嘎资源分组折叠手风琴（清透精致 + 绝对不被压扁） ---- */
+/* ---- 嘎嘎资源分组折叠手风琴 ---- */
 .tsb-sg-group {
     display: block;
     border: 1px solid var(--tsb-border);
@@ -605,6 +605,12 @@
     background: var(--tsb-accent-soft);
 }
 
+.tsb-sg-title {
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.35;
+}
+
 .tsb-sg-body {
     display: block;
     padding: 4px 6px 6px 12px;
@@ -616,7 +622,7 @@
     display: none;
 }
 
-/* ---- 可视化背景图选择器（相册瀑布流质感） ---- */
+/* ---- 可视化背景图选择器 ---- */
 .tsb-bg-preview-row {
     display: flex;
     align-items: center;
@@ -697,7 +703,7 @@
     text-align: center;
 }
 
-/* ---- 脚本分组卡片 ---- */
+/* ---- 脚本分组卡片（完整展示长分组名不遮挡） ---- */
 .tsb-folder-block {
     border-radius: var(--tsb-radius-md);
     border: 1px solid var(--tsb-border);
@@ -722,9 +728,10 @@
 .tsb-folder-left {
     display: flex;
     align-items: center;
-    gap: 8px;
-    min-width: 0;
-    flex: 1;
+    gap: 7px;
+    min-width: 170px;
+    flex: 1 1 200px;
+    flex-wrap: wrap;
 }
 
 .tsb-folder-color-dot {
@@ -737,9 +744,9 @@
 .tsb-folder-name {
     font-weight: 700;
     font-size: 13.5px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.35;
 }
 
 .tsb-folder-actions {
@@ -747,6 +754,7 @@
     align-items: center;
     gap: 5px;
     flex-wrap: wrap;
+    margin-left: auto;
 }
 
 .tsb-folder-body {
@@ -776,8 +784,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-width: 0;
-    flex: 1;
+    min-width: 150px;
+    flex: 1 1 180px;
 }
 
 .tsb-script-meta {
@@ -796,6 +804,7 @@
     align-items: center;
     gap: 5px;
     flex-wrap: wrap;
+    line-height: 1.35;
 }
 
 .tsb-script-desc {
@@ -813,6 +822,7 @@
     gap: 6px;
     flex-shrink: 0;
     flex-wrap: wrap;
+    margin-left: auto;
 }
 
 /* ---- 批量操作悬浮条 ---- */
@@ -833,7 +843,7 @@
     box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.18);
 }
 
-/* ---- 二级弹窗（快捷绑美化 / 看图选背景 / 多方案选择器） ---- */
+/* ---- 二级弹窗 ---- */
 .tsb-submodal-overlay {
     position: fixed;
     inset: 0;
@@ -865,11 +875,11 @@
 
 .tsb-submodal-box.is-compact {
     height: auto;
-    max-height: min(72dvh, 520px);
+    max-height: min(74dvh, 540px);
     width: min(440px, 100%);
 }
 
-/* ---- 精致开关 ---- */
+/* ---- 开关 ---- */
 .tsb-switch {
     position: relative;
     display: inline-block;
@@ -968,6 +978,6 @@
         gap: 6px;
     }
     .tsb-script-desc {
-        max-width: 190px;
+        max-width: 210px;
     }
 }
