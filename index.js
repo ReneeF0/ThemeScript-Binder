@@ -32,7 +32,7 @@
 
     const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 
-    let bootReady = false;
+    let lastKnownTheme = '';
     let isApplying = false;
     let cachedBackgrounds = [];
     let bgFetchPromise = null;
@@ -48,7 +48,7 @@
         groupTarget: 'global',
         groupSearch: '',
         groupFilter: 'all',
-        collapsedFolders: new Set(),
+        expandedFolders: new Set(),
         selectedScriptIds: new Set(),
         batchMode: false,
     };
@@ -1092,7 +1092,10 @@
         if (!binding) return;
         isApplying = true;
         try {
-            if (binding.theme) applyThemeByName(binding.theme);
+            if (binding.theme) {
+                applyThemeByName(binding.theme);
+                lastKnownTheme = binding.theme;
+            }
             applyScriptsAndBgForBinding(binding, { applyBg: true });
         } finally {
             setTimeout(() => {
@@ -1175,13 +1178,15 @@
         });
     }
 
-    function onThemeDropdownChanged() {
+    function handleThemeChanged(themeName, { force = false } = {}) {
         setTimeout(syncThemeModeToElements, 120);
-        if (!bootReady || isApplying) return;
+        if (!themeName) return;
+        if (!force && themeName === lastKnownTheme) return;
+        lastKnownTheme = themeName;
+
+        if (isApplying) return;
         const settings = getSettings();
         if (!settings.enabled) return;
-        const themeName = getCurrentTheme();
-        if (!themeName) return;
 
         const matched = settings.bindings.filter(b => b.theme === themeName);
 
@@ -1190,22 +1195,43 @@
             try {
                 applyScriptsAndBgForBinding(null, { applyBg: false, fallbackThemeName: themeName });
             } finally {
-                setTimeout(() => { isApplying = false; }, 120);
+                setTimeout(() => { isApplying = false; }, 150);
             }
         } else if (matched.length === 1) {
             isApplying = true;
             try {
                 applyScriptsAndBgForBinding(matched[0], { applyBg: true });
             } finally {
-                setTimeout(() => { isApplying = false; }, 120);
+                setTimeout(() => { isApplying = false; }, 150);
             }
         } else {
             openMultiProfileChooser(themeName, matched);
         }
     }
 
+    function onThemeDropdownChanged() {
+        const themeName = getCurrentTheme();
+        handleThemeChanged(themeName, { force: false });
+    }
+
+    function onSettingsUpdatedCheckTheme() {
+        ensureDirectThemeListener();
+        const themeName = getCurrentTheme();
+        if (themeName && themeName !== lastKnownTheme) {
+            handleThemeChanged(themeName, { force: false });
+        }
+    }
+
+    function ensureDirectThemeListener() {
+        const $el = $('#themes');
+        if ($el.length && !$el.data('tsbBound')) {
+            $el.data('tsbBound', true);
+            $el.on('change.tsb_direct', onThemeDropdownChanged);
+        }
+    }
+
     function onChatChanged() {
-        if (!bootReady || isApplying) return;
+        if (isApplying) return;
         const settings = getSettings();
         if (!settings.enabled || !settings.autoSwitchOnChar) return;
         const avatar = getCurrentCharacterAvatar();
@@ -1731,6 +1757,7 @@
     function openModal(defaultTab = null) {
         if (defaultTab) modalState.activeTab = defaultTab;
         modalState.isOpen = true;
+        modalState.expandedFolders.clear();
         invalidateTreesCache();
         renderModal();
 
@@ -2466,9 +2493,9 @@
 
         $body.find('#tsb-groups-list')
             .on('click', '.tsb-folder-toggle-collapse', function () {
-                const fid = $(this).data('folder-id');
-                if (modalState.collapsedFolders.has(fid)) modalState.collapsedFolders.delete(fid);
-                else modalState.collapsedFolders.add(fid);
+                const fid = String($(this).data('folder-id'));
+                if (modalState.expandedFolders.has(fid)) modalState.expandedFolders.delete(fid);
+                else modalState.expandedFolders.add(fid);
                 renderGroupsListOnly();
             })
             .on('click', '.tsb-pin-btn', function (e) {
@@ -2664,7 +2691,7 @@
                 if (q && !folderNameMatches && visibleScripts.length === 0) continue;
                 if (modalState.groupFilter === 'enabled' && !f.enabled && visibleScripts.length === 0) continue;
 
-                const isCollapsed = modalState.collapsedFolders.has(f.id) && !q;
+                const isCollapsed = !q && !modalState.expandedFolders.has(f.id);
                 const enabledSubCount = (f.scripts || []).filter(s => s.enabled).length;
                 const folderUrl = settings.folderMeta[f.id]?.sourceUrl || '';
                 const folderLabels = target === 'global' ? (scriptToBindings.get(f.id) || []).map(x => x.label) : [];
@@ -2719,20 +2746,24 @@
 
         const visibleRoot = sortScriptItems(rootScripts.filter(matchScript), sortMode, { scriptToBindings });
         if (visibleRoot.length > 0 || modalState.groupFilter === 'ungrouped') {
+            const rootCollapsed = !q && modalState.groupFilter !== 'ungrouped' && !modalState.expandedFolders.has('__ROOT_GROUP__');
             html += `
                 <div class="tsb-folder-block">
-                    <div class="tsb-folder-head" style="cursor:default;">
-                        <div class="tsb-folder-left">
+                    <div class="tsb-folder-head">
+                        <div class="tsb-folder-left tsb-folder-toggle-collapse" data-folder-id="__ROOT_GROUP__">
+                            <i class="fa-solid ${rootCollapsed ? 'fa-chevron-right' : 'fa-chevron-down'}" style="font-size:11px; opacity:0.65;"></i>
                             <i class="fa-solid fa-inbox" style="opacity:0.7;"></i>
                             <span class="tsb-folder-name">未分组脚本</span>
                             <span class="tsb-badge tsb-badge-muted">${visibleRoot.length}</span>
                         </div>
                     </div>
-                    <div class="tsb-folder-body">
-                        ${visibleRoot.length > 0
-                            ? visibleRoot.map(s => renderScriptRow(s, null)).join('')
-                            : '<div class="tsb-hint" style="padding:8px 6px;">暂无未分组脚本</div>'}
-                    </div>
+                    ${rootCollapsed ? '' : `
+                        <div class="tsb-folder-body">
+                            ${visibleRoot.length > 0
+                                ? visibleRoot.map(s => renderScriptRow(s, null)).join('')
+                                : '<div class="tsb-hint" style="padding:8px 6px;">暂无未分组脚本</div>'}
+                        </div>
+                    `}
                 </div>
             `;
         }
@@ -2873,7 +2904,7 @@
             </div>
         `);
 
-        $('#tsb-footer-status').text('v1.5.0');
+        $('#tsb-footer-status').text('v1.5.1');
 
         $body.find('#tsb-set-enabled').on('change', function () { s.enabled = $(this).is(':checked'); saveSettings(); });
         $body.find('#tsb-set-pack-default').on('change', function () {
@@ -2968,6 +2999,8 @@
             getScriptTreesSafe('global', false);
         }
 
+        lastKnownTheme = getCurrentTheme();
+        ensureDirectThemeListener();
         $(document).off('change.tsb', '#themes').on('change.tsb', '#themes', onThemeDropdownChanged);
 
         $('#extensions_settings, #extensions_settings2')
@@ -2979,12 +3012,22 @@
         scheduleTavernHelperInject();
 
         const ctx = getCtx();
-        if (ctx?.eventSource && ctx?.eventTypes?.CHAT_CHANGED) {
-            ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, onChatChanged);
+        if (ctx?.eventSource) {
+            if (ctx?.eventTypes?.CHAT_CHANGED) {
+                ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, onChatChanged);
+            }
+            if (ctx?.eventTypes?.SETTINGS_UPDATED) {
+                ctx.eventSource.on(ctx.eventTypes.SETTINGS_UPDATED, onSettingsUpdatedCheckTheme);
+            }
+            if (ctx?.eventTypes?.APP_READY) {
+                ctx.eventSource.once(ctx.eventTypes.APP_READY, () => {
+                    lastKnownTheme = getCurrentTheme();
+                    ensureDirectThemeListener();
+                });
+            }
         }
 
-        setTimeout(() => { bootReady = true; }, 1200);
-        console.log('[ThemeScriptBinder] 主题脚本管家 v1.5.0 已加载');
+        console.log('[ThemeScriptBinder] 主题脚本管家 v1.5.1 已加载');
     }
 
     jQuery(() => {
