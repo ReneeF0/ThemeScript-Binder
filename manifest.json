@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "Custom Extension",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "homePage": "",
   "auto_update": false,
-  "description": "美化主题与酒馆助手脚本一键捆绑联动；支持多套独立方案防冲突、脚本智能分组、首字母/导入时间排序、看图选背景及嘎嘎资源分组联动。"
+  "description": "美化主题与酒馆助手脚本一键捆绑联动；支持多脚本互斥单选（仅开其一防打架）、多独立方案防冲突、智能分组、首字母/导入时间排序及看图选背景。"
 }

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Theme & Script Binder (主题脚本管家) v1.5.0
+   Theme & Script Binder (主题脚本管家) v1.6.0
    极简清透相册美学 · 自动适配酒馆浅色/深色美化 · 零 GPU 模糊轻量架构
    ========================================================================== */
 
@@ -491,6 +491,83 @@
     color: var(--tsb-text-sub);
 }
 
+/* 可点击的互斥单选脚本胶囊 */
+.tsb-radio-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: var(--tsb-radius-pill);
+    font-size: 12px;
+    background: var(--tsb-surface-2);
+    border: 1px solid var(--tsb-border);
+    color: var(--tsb-text);
+    cursor: pointer;
+    user-select: none;
+    transition: all 0.14s ease;
+    max-width: 100%;
+    word-break: break-word;
+}
+
+.tsb-radio-pill:hover {
+    border-color: var(--tsb-border-accent);
+    background: var(--tsb-accent-soft);
+}
+
+.tsb-radio-pill.is-picked {
+    background: var(--tsb-accent-soft-hover);
+    border-color: var(--tsb-accent);
+    font-weight: 600;
+}
+
+/* 方案内脚本开启模式切换条 */
+.tsb-mode-strip {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    border-radius: var(--tsb-radius-pill);
+    background: var(--tsb-surface-2);
+    border: 1px solid var(--tsb-border);
+}
+
+.tsb-mode-opt {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: var(--tsb-radius-pill);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--tsb-text-sub);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.tsb-mode-opt.active {
+    color: var(--tsb-text);
+    background: var(--tsb-surface);
+    border-color: var(--tsb-border-accent);
+    box-shadow: var(--tsb-card-shadow);
+}
+
+.tsb-conflict-tip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 11px;
+    border-radius: var(--tsb-radius-sm);
+    background: var(--tsb-warn-soft);
+    border: 1px solid color-mix(in srgb, var(--tsb-warn) 42%, transparent);
+    font-size: 12px;
+    color: var(--tsb-text);
+}
+
 /* ---- 编辑表单卡片 ---- */
 .tsb-form-section {
     border-radius: var(--tsb-radius-md);
@@ -703,7 +780,7 @@
     text-align: center;
 }
 
-/* ---- 脚本分组卡片（完整展示长分组名不遮挡） ---- */
+/* ---- 脚本分组卡片 ---- */
 .tsb-folder-block {
     border-radius: var(--tsb-radius-md);
     border: 1px solid var(--tsb-border);
