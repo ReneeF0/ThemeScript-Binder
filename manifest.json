@@ -6,8 +6,8 @@
   "js": "index.js",
   "css": "style.css",
   "author": "Custom Extension",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "homePage": "",
   "auto_update": false,
-  "description": "将酒馆美化主题与酒馆助手脚本（及可选背景、角色）一键捆绑联动，并提供酒馆助手脚本批量分组管理功能。"
+  "description": "将酒馆美化主题与酒馆助手脚本（及可选背景、角色、原帖链接）一键捆绑联动，并提供高性能脚本分组与快捷捆绑功能。"
 }
