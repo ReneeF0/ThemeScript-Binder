@@ -2,7 +2,7 @@
     'use strict';
 
     const EXT_NAME = 'theme_script_binder';
-    const STORAGE_VERSION = 2;
+    const STORAGE_VERSION = 3;
 
     const DEFAULT_SETTINGS = {
         version: STORAGE_VERSION,
@@ -11,10 +11,14 @@
         autoSwitchOnChar: true,
         lockBgOnChat: false,
         showToast: true,
-        bindingSort: 'current_first', // 'current_first' | 'default' | 'name_asc' | 'name_desc' | 'scripts_desc'
-        groupSort: 'original',        // 'original' | 'name_asc' | 'name_desc' | 'enabled_first' | 'bound_first'
+        showInTavernHelper: true,      // 可选：是否在酒馆助手原生扩展页显示分组与排序条
+        minGroupSize: 2,               // 智能整理最小成组数量
+        bindingSort: 'current_first',  // 'current_first' | 'default' | 'name_asc' | 'name_desc' | 'scripts_desc'
+        groupSort: 'original',         // 'original' | 'name_asc' | 'name_desc' | 'time_desc' | 'time_asc' | 'enabled_first' | 'bound_first'
         bindings: [],
-        folderMeta: {},               // { [folderId]: { sourceUrl?: string } }
+        folderMeta: {},                // { [folderId]: { sourceUrl?: string } }
+        pinnedScriptIds: [],           // 手动固定过的脚本 ID，智能整理不会覆盖它们
+        scriptTimestamps: {},          // { [scriptId]: number } 记录导入/首次发现时间
     };
 
     const FOLDER_COLORS = [
@@ -22,19 +26,20 @@
         '#a370f7', '#fd7e14', '#6edff6', '#ea868f',
     ];
 
+    // 中文拼音首字母 + 自然数字排序器（例如 v2 会排在 v10 前面）
+    const zhCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+
     let isApplying = false;
     let cachedBackgrounds = [];
     let bgFetchPromise = null;
-
-    // 弹窗打开期间的轻量内存缓存，避免搜索/排序时反复深拷贝酒馆助手脚本树
-    let runtimeCache = {
-        trees: {}, // { global: [...], character: [...], preset: [...] }
-    };
+    let runtimeCache = { trees: {} };
+    let searchDebounceTimer = null;
+    let thInjectTimer = null;
 
     let modalState = {
         isOpen: false,
         activeTab: 'bindings', // 'bindings' | 'groups' | 'settings'
-        editingBindingId: null, // null | 'NEW' | binding.id
+        editingBindingId: null,
         bindingSearch: '',
         groupTarget: 'global', // 'global' | 'character' | 'preset'
         groupSearch: '',
@@ -43,8 +48,6 @@
         selectedScriptIds: new Set(),
         batchMode: false,
     };
-
-    let searchDebounceTimer = null;
 
     // ==================== 基础工具 ====================
 
@@ -65,7 +68,9 @@
             }
         }
         if (!Array.isArray(s.bindings)) s.bindings = [];
+        if (!Array.isArray(s.pinnedScriptIds)) s.pinnedScriptIds = [];
         if (!s.folderMeta || typeof s.folderMeta !== 'object') s.folderMeta = {};
+        if (!s.scriptTimestamps || typeof s.scriptTimestamps !== 'object') s.scriptTimestamps = {};
         return s;
     }
 
@@ -113,14 +118,12 @@
         const action = confirm(`原帖链接：\n${clean}\n\n点「确定」直接打开链接\n点「取消」仅复制链接到剪贴板`);
         if (action) {
             window.open(clean, '_blank', 'noopener,noreferrer');
+        } else if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(clean)
+                .then(() => notify('原帖链接已复制到剪贴板', 'success'))
+                .catch(() => prompt('请手动复制原帖链接：', clean));
         } else {
-            if (navigator.clipboard?.writeText) {
-                navigator.clipboard.writeText(clean)
-                    .then(() => notify('原帖链接已复制到剪贴板', 'success'))
-                    .catch(() => prompt('请手动复制原帖链接：', clean));
-            } else {
-                prompt('请手动复制原帖链接：', clean);
-            }
+            prompt('请手动复制原帖链接：', clean);
         }
     }
 
@@ -139,6 +142,42 @@
         else runtimeCache.trees = {};
     }
 
+    /**
+     * 同步记录脚本时间戳：
+     * - 首次扫描已有脚本时，按酒馆助手原数组顺序（原导入先后顺序）打基准时间戳
+     * - 后续新导入的脚本自动打上当前 Date.now() 时间戳
+     */
+    function syncScriptTimestamps(trees) {
+        if (!Array.isArray(trees) || trees.length === 0) return;
+        const s = getSettings();
+        const tsMap = s.scriptTimestamps;
+        const hasAny = Object.keys(tsMap).length > 0;
+        const now = Date.now();
+        let dirty = false;
+        let seq = 0;
+
+        const stamp = (id) => {
+            if (!id) return;
+            if (tsMap[id] === undefined) {
+                tsMap[id] = hasAny ? (now + seq) : (now - 1000000 + seq);
+                seq++;
+                dirty = true;
+            }
+        };
+
+        for (const item of trees) {
+            if (!item) continue;
+            stamp(item.id);
+            if (item.type === 'folder' && Array.isArray(item.scripts)) {
+                for (const sub of item.scripts) {
+                    stamp(sub?.id);
+                }
+            }
+        }
+
+        if (dirty) saveSettings();
+    }
+
     function getScriptTreesSafe(type = 'global', useCache = false) {
         if (useCache && Array.isArray(runtimeCache.trees[type])) {
             return runtimeCache.trees[type];
@@ -148,6 +187,7 @@
             const trees = window.TavernHelper.getScriptTrees({ type });
             const arr = Array.isArray(trees) ? trees : [];
             runtimeCache.trees[type] = arr;
+            syncScriptTimestamps(arr);
             return arr;
         } catch (err) {
             console.warn(`[ThemeScriptBinder] getScriptTrees(${type}) failed:`, err);
@@ -189,9 +229,6 @@
         return map;
     }
 
-    /**
-     * 一次性构建 O(N) 反向索引：scriptId/folderId -> 绑定的主题名数组
-     */
     function buildScriptToThemesMap(bindings) {
         const map = new Map();
         for (const b of bindings) {
@@ -202,9 +239,7 @@
                     arr = [];
                     map.set(id, arr);
                 }
-                if (!arr.includes(b.theme)) {
-                    arr.push(b.theme);
-                }
+                if (!arr.includes(b.theme)) arr.push(b.theme);
             }
         }
         return map;
@@ -224,6 +259,286 @@
             }
         }
         return ids;
+    }
+
+    // ==================== 排序引擎（首字母 / 导入时间 / 状态 / 主题） ====================
+
+    function getItemTimestamp(item, tsMap) {
+        if (!item) return 0;
+        if (item.type === 'folder' && Array.isArray(item.scripts) && item.scripts.length > 0) {
+            let maxT = tsMap[item.id] || 0;
+            for (const sub of item.scripts) {
+                const t = tsMap[sub.id] || 0;
+                if (t > maxT) maxT = t;
+            }
+            return maxT;
+        }
+        return tsMap[item.id] || 0;
+    }
+
+    function sortScriptItems(arr, sortMode, { scriptToThemes = null, parentId = null } = {}) {
+        if (!sortMode || sortMode === 'original') return arr;
+        const s = getSettings();
+        const tsMap = s.scriptTimestamps || {};
+        const copy = arr.slice();
+
+        const hasBoundTheme = (item) => {
+            if (!scriptToThemes) return false;
+            if ((scriptToThemes.get(item.id) || []).length > 0) return true;
+            if (parentId && (scriptToThemes.get(parentId) || []).length > 0) return true;
+            if (item.type === 'folder' && Array.isArray(item.scripts)) {
+                return item.scripts.some(sub => (scriptToThemes.get(sub.id) || []).length > 0);
+            }
+            return false;
+        };
+
+        if (sortMode === 'name_asc') {
+            copy.sort((a, b) => zhCollator.compare(a.name || '', b.name || ''));
+        } else if (sortMode === 'name_desc') {
+            copy.sort((a, b) => zhCollator.compare(b.name || '', a.name || ''));
+        } else if (sortMode === 'time_desc') {
+            copy.sort((a, b) => getItemTimestamp(b, tsMap) - getItemTimestamp(a, tsMap));
+        } else if (sortMode === 'time_asc') {
+            copy.sort((a, b) => getItemTimestamp(a, tsMap) - getItemTimestamp(b, tsMap));
+        } else if (sortMode === 'enabled_first') {
+            copy.sort((a, b) => {
+                const diff = (b.enabled ? 1 : 0) - (a.enabled ? 1 : 0);
+                return diff !== 0 ? diff : zhCollator.compare(a.name || '', b.name || '');
+            });
+        } else if (sortMode === 'bound_first') {
+            copy.sort((a, b) => {
+                const diff = (hasBoundTheme(b) ? 1 : 0) - (hasBoundTheme(a) ? 1 : 0);
+                return diff !== 0 ? diff : zhCollator.compare(a.name || '', b.name || '');
+            });
+        }
+        return copy;
+    }
+
+    /**
+     * 直接将排序应用到酒馆助手原生数据中（文件夹置顶并按规则排，文件夹内脚本与未分组脚本也按规则排）
+     */
+    function applySortToNativeTrees(targetType, sortMode) {
+        if (!sortMode || sortMode === 'original') return false;
+        const settings = getSettings();
+        const trees = getScriptTreesSafe(targetType, false);
+        if (trees.length === 0) return false;
+
+        const scriptToThemes = targetType === 'global' ? buildScriptToThemesMap(settings.bindings) : null;
+        const folders = trees.filter(x => x.type === 'folder');
+        const rootScripts = trees.filter(x => x.type !== 'folder');
+
+        const sortedFolders = sortScriptItems(folders, sortMode, { scriptToThemes });
+        for (const f of sortedFolders) {
+            if (Array.isArray(f.scripts) && f.scripts.length > 1) {
+                f.scripts = sortScriptItems(f.scripts, sortMode, { scriptToThemes, parentId: f.id });
+            }
+        }
+        const sortedRoots = sortScriptItems(rootScripts, sortMode, { scriptToThemes });
+
+        return replaceScriptTreesSafe([...sortedFolders, ...sortedRoots], targetType);
+    }
+
+    // ==================== 智能自动分组引擎（适配 SmartGroups 思路） ====================
+
+    function isScriptPinned(scriptId) {
+        return getSettings().pinnedScriptIds.includes(scriptId);
+    }
+
+    function setScriptsPinned(scriptIds, pinned = true) {
+        const s = getSettings();
+        const set = new Set(s.pinnedScriptIds);
+        for (const id of scriptIds) {
+            if (pinned) set.add(id);
+            else set.delete(id);
+        }
+        s.pinnedScriptIds = Array.from(set);
+        saveSettings();
+    }
+
+    /**
+     * 清理版本号、测试版、AB版后缀，提取核心基名
+     */
+    function stripVersionAndVariant(name) {
+        let s = String(name || '').trim();
+        // 移除末尾括号内的版本或变体标记，如 (v1.2), 【测试版】, [修复]
+        s = s.replace(/[\s\-_]*[(\[【（](?:v?\d[\d.\-_a-z]*|beta|alpha|rc\d*|test|fix|mod|测试版?|正式版?|修复版?|改版?|[ab]版)[)\]】）]\s*$/gi, '');
+        // 移除末尾的版本号或测试/AB版字样
+        s = s.replace(/[\s\-_]+(?:v\.?\d+(?:\.\d+)*(?:[a-z]\d*)?|\d+\.\d+(?:\.\d+)?|beta\d*|alpha\d*|rc\d*|test|测试版?|正式版?|修复版?|[ab]版)\s*$/gi, '');
+        return s.trim();
+    }
+
+    /**
+     * 从脚本名提取显式分组特征（括号标签 / 分隔符前缀）
+     */
+    function extractExplicitGroupKey(name) {
+        const raw = String(name || '').trim();
+        if (!raw) return null;
+
+        // 1. 开头括号标签：【美化】xxx、[状态栏]xxx、（工具）xxx、《xxx》yyy
+        const bracketMatch = raw.match(/^[【\[（(《]([^】\]）)》]{1,16})[】\]）)》]\s*.+/);
+        if (bracketMatch) {
+            const tag = bracketMatch[1].trim();
+            // 忽略纯版本号或纯数字标签如 [v1.2]
+            if (tag && !/^v?\d+(\.\d+)*$/i.test(tag)) {
+                return tag;
+            }
+        }
+
+        // 2. 分隔符前缀：xxx - yyy, xxx_yyy, xxx｜yyy, xxx|yyy, xxx/yyy, xxx：yyy
+        const sepMatch = raw.match(/^([^\s\-_|｜/：:]{2,14})(?:\s*[-_|｜/：:]\s*|\s+-\s+).+/);
+        if (sepMatch) {
+            const prefix = sepMatch[1].trim();
+            if (prefix && !/^v?\d+(\.\d+)*$/i.test(prefix)) {
+                return prefix;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * 智能整理脚本：
+     * - 跳过用户手动固定（pinned）的脚本，绝不覆盖手动排版
+     * - 按 括号标签 -> 分隔符前缀 -> 版本/变体归一化基名 -> 共同前缀 识别分组
+     * - 满足最小成组数量才自动建组
+     */
+    function smartAutoGroupScripts(targetType = 'global') {
+        const settings = getSettings();
+        const minSize = Math.max(2, Number(settings.minGroupSize) || 2);
+        const pinnedSet = new Set(settings.pinnedScriptIds || []);
+        const trees = getScriptTreesSafe(targetType, false);
+
+        // 收集所有“未固定”的脚本作为候选，同时保留固定脚本的原位置
+        const candidates = [];
+        const existingFoldersByName = new Map();
+        const keptTrees = [];
+
+        for (const item of trees) {
+            if (item.type === 'folder') {
+                const pinnedSubs = [];
+                for (const sub of (item.scripts || [])) {
+                    if (pinnedSet.has(sub.id)) {
+                        pinnedSubs.push(sub);
+                    } else {
+                        candidates.push({ script: sub, origFolderId: item.id });
+                    }
+                }
+                item.scripts = pinnedSubs;
+                existingFoldersByName.set(item.name, item);
+                keptTrees.push(item);
+            } else {
+                if (pinnedSet.has(item.id)) {
+                    keptTrees.push(item);
+                } else {
+                    candidates.push({ script: item, origFolderId: null });
+                }
+            }
+        }
+
+        if (candidates.length === 0) {
+            notify('所有脚本都已手动固定，没有需要智能整理的条目～', 'info');
+            return false;
+        }
+
+        // 第一轮：显式标签 / 分隔符前缀 / 版本归一化基名
+        const bucketMap = new Map(); // groupName -> candidate[]
+        const addToBucket = (key, cand) => {
+            if (!bucketMap.has(key)) bucketMap.set(key, []);
+            bucketMap.get(key).push(cand);
+        };
+
+        const leftover = [];
+        for (const cand of candidates) {
+            const name = cand.script.name || '';
+            const explicit = extractExplicitGroupKey(name);
+            if (explicit) {
+                addToBucket(explicit, cand);
+            } else {
+                const base = stripVersionAndVariant(name);
+                if (base && base !== name && base.length >= 2) {
+                    addToBucket(base, cand);
+                } else {
+                    leftover.push(cand);
+                }
+            }
+        }
+
+        // 第二轮：对剩余未命中的脚本尝试提取 2~6 字共同前缀（中文/英文词首）
+        const prefixCounts = new Map();
+        const candPrefixMap = new Map();
+        for (const cand of leftover) {
+            const clean = stripVersionAndVariant(cand.script.name || '').replace(/^[【\[（(《]+/, '');
+            const tokenMatch = clean.match(/^([\u4e00-\u9fa5]{2,4}|[a-zA-Z]{3,12})/);
+            if (tokenMatch) {
+                const p = tokenMatch[1];
+                candPrefixMap.set(cand, p);
+                prefixCounts.set(p, (prefixCounts.get(p) || 0) + 1);
+            }
+        }
+
+        const finalUngrouped = [];
+        for (const cand of leftover) {
+            const p = candPrefixMap.get(cand);
+            if (p && prefixCounts.get(p) >= minSize) {
+                addToBucket(p, cand);
+            } else {
+                finalUngrouped.push(cand);
+            }
+        }
+
+        // 过滤掉不足 minSize 的桶（但如果已有同名文件夹则直接归入）
+        let groupedCount = 0;
+        let folderIndex = keptTrees.filter(x => x.type === 'folder').length;
+
+        for (const [groupName, items] of bucketMap.entries()) {
+            const existingFolder = existingFoldersByName.get(groupName);
+            if (!existingFolder && items.length < minSize) {
+                finalUngrouped.push(...items);
+                continue;
+            }
+            let targetFolder = existingFolder;
+            if (!targetFolder) {
+                targetFolder = {
+                    type: 'folder',
+                    enabled: true,
+                    name: groupName,
+                    id: uuid(),
+                    icon: 'fa-solid fa-folder',
+                    color: FOLDER_COLORS[folderIndex % FOLDER_COLORS.length],
+                    scripts: [],
+                };
+                folderIndex++;
+                keptTrees.unshift(targetFolder);
+                existingFoldersByName.set(groupName, targetFolder);
+            }
+            for (const c of items) {
+                targetFolder.scripts.push(c.script);
+                groupedCount++;
+            }
+        }
+
+        // 未成组的脚本放回顶层未分组（并清理变空的空文件夹）
+        const cleanedTrees = keptTrees.filter(item => {
+            if (item.type === 'folder') {
+                return (item.scripts || []).length > 0;
+            }
+            return true;
+        });
+
+        for (const c of finalUngrouped) {
+            cleanedTrees.push(c.script);
+        }
+
+        if (replaceScriptTreesSafe(cleanedTrees, targetType)) {
+            const pinnedCount = pinnedSet.size;
+            notify(
+                `智能整理完成：已归组 ${groupedCount} 个脚本` +
+                (pinnedCount > 0 ? `（已保护 ${pinnedCount} 个手动固定脚本）` : ''),
+                'success'
+            );
+            return true;
+        }
+        return false;
     }
 
     // ==================== 酒馆主题 / 背景 / 角色 读取与应用 ====================
@@ -254,7 +569,7 @@
         return chars
             .filter(c => c && c.avatar)
             .map(c => ({ avatar: c.avatar, name: c.name || c.avatar }))
-            .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+            .sort((a, b) => zhCollator.compare(a.name, b.name));
     }
 
     function getCurrentCharacterAvatar() {
@@ -296,7 +611,7 @@
                 console.warn('[ThemeScriptBinder] fetch backgrounds failed, fallback to DOM:', err);
             }
 
-            cachedBackgrounds = Array.from(fromDom).sort((a, b) => a.localeCompare(b, 'zh-CN'));
+            cachedBackgrounds = Array.from(fromDom).sort((a, b) => zhCollator.compare(a, b));
             bgFetchPromise = null;
             return cachedBackgrounds;
         })();
@@ -359,9 +674,7 @@
     function getManagedScriptIdSet(bindings) {
         const managed = new Set();
         for (const b of bindings) {
-            for (const id of (b.scriptIds || [])) {
-                managed.add(id);
-            }
+            for (const id of (b.scriptIds || [])) managed.add(id);
         }
         return managed;
     }
@@ -373,7 +686,6 @@
         const binding = explicitBinding || settings.bindings.find(b => b.theme === themeName);
         const targetIds = new Set(binding?.scriptIds || []);
         const managedIds = getManagedScriptIdSet(settings.bindings);
-
         let changedCount = 0;
 
         if (isTavernHelperReady() && (targetIds.size > 0 || (settings.exclusiveScripts && managedIds.size > 0))) {
@@ -432,22 +744,16 @@
                 }
             }
 
-            if (dirty) {
-                replaceScriptTreesSafe(trees, 'global');
-            }
+            if (dirty) replaceScriptTreesSafe(trees, 'global');
         }
 
-        if (applyBg && binding?.background) {
-            applyBackground(binding.background);
-        }
+        if (applyBg && binding?.background) applyBackground(binding.background);
 
         if (binding) {
             const extras = [];
             if (targetIds.size > 0) extras.push(`${targetIds.size} 个绑定脚本`);
             if (applyBg && binding.background) extras.push(`背景「${binding.background}」`);
-            if (extras.length > 0) {
-                notify(`已联动主题「${themeName}」：${extras.join(' + ')}`, 'success');
-            }
+            if (extras.length > 0) notify(`已联动主题「${themeName}」：${extras.join(' + ')}`, 'success');
         } else if (changedCount > 0) {
             notify(`已切换至「${themeName}」，自动关闭了 ${changedCount} 个其他主题专属脚本`, 'info');
         }
@@ -457,9 +763,7 @@
         if (!binding) return;
         isApplying = true;
         try {
-            if (binding.theme) {
-                applyThemeByName(binding.theme);
-            }
+            if (binding.theme) applyThemeByName(binding.theme);
             applyScriptsAndBgForTheme(binding.theme, { applyBg: true, explicitBinding: binding });
         } finally {
             setTimeout(() => { isApplying = false; }, 120);
@@ -485,21 +789,15 @@
         if (isApplying) return;
         const settings = getSettings();
         if (!settings.enabled || !settings.autoSwitchOnChar) return;
-
         const avatar = getCurrentCharacterAvatar();
         if (!avatar) return;
-
-        const matched = settings.bindings.find(
-            b => Array.isArray(b.characters) && b.characters.includes(avatar)
-        );
-        if (matched) {
-            applyFullBinding(matched);
-        }
+        const matched = settings.bindings.find(b => Array.isArray(b.characters) && b.characters.includes(avatar));
+        if (matched) applyFullBinding(matched);
     }
 
     // ==================== 分组管理核心操作 ====================
 
-    function moveScriptsToFolder(targetType, scriptIds, destFolderId) {
+    function moveScriptsToFolder(targetType, scriptIds, destFolderId, { markPinned = true } = {}) {
         const idSet = new Set(scriptIds);
         if (idSet.size === 0) return false;
 
@@ -532,7 +830,11 @@
             folder.scripts = [...(folder.scripts || []), ...extracted];
         }
 
-        return replaceScriptTreesSafe(nextTrees, targetType);
+        const ok = replaceScriptTreesSafe(nextTrees, targetType);
+        if (ok && markPinned) {
+            setScriptsPinned(scriptIds, true);
+        }
+        return ok;
     }
 
     function createFolder(targetType, name, color = FOLDER_COLORS[0], initialScriptIds = []) {
@@ -554,7 +856,7 @@
         if (!replaceScriptTreesSafe(trees, targetType)) return null;
 
         if (initialScriptIds.length > 0) {
-            moveScriptsToFolder(targetType, initialScriptIds, newFolder.id);
+            moveScriptsToFolder(targetType, initialScriptIds, newFolder.id, { markPinned: true });
         }
         return newFolder;
     }
@@ -652,7 +954,7 @@
             if (!folder) {
                 folder = createFolder('global', folderName, FOLDER_COLORS[i % FOLDER_COLORS.length]);
             }
-            if (folder && moveScriptsToFolder('global', scriptIdsToMove, folder.id)) {
+            if (folder && moveScriptsToFolder('global', scriptIdsToMove, folder.id, { markPinned: true })) {
                 if (b.sourceUrl) {
                     settings.folderMeta[folder.id] = { ...(settings.folderMeta[folder.id] || {}), sourceUrl: b.sourceUrl };
                 }
@@ -662,13 +964,101 @@
 
         if (movedTotal > 0) {
             saveSettings();
-            notify(`已按主题自动整理 ${movedTotal} 个脚本到原生文件夹！`, 'success');
+            notify(`已按主题自动整理 ${movedTotal} 个脚本到原生文件夹（已自动固定）！`, 'success');
         } else {
             notify('没有需要自动归类的绑定脚本', 'info');
         }
     }
 
-    // ==================== 快捷捆绑浮层（在脚本分组里直接点“绑美化”） ====================
+    // ==================== 可选：酒馆助手原生页面注入分组与排序条 ====================
+
+    function removeTavernHelperInjectedBars() {
+        $('.tsb-th-inject-bar').remove();
+    }
+
+    function injectTavernHelperBars() {
+        const settings = getSettings();
+        if (!settings.showInTavernHelper) {
+            removeTavernHelperInjectedBars();
+            return;
+        }
+        if (!isTavernHelperReady()) return;
+
+        // 酒馆助手脚本库容器属性：data-container-type="global" | "character" | "preset"
+        const targets = ['global', 'character', 'preset'];
+        for (const target of targets) {
+            const $container = $(`.TH-custom-tailwind [data-container-type="${target}"]`).first();
+            if (!$container.length) continue;
+
+            const barId = `tsb-th-bar-${target}`;
+            if ($(`#${barId}`).length) continue;
+
+            const $bar = $(`
+                <div class="tsb-th-inject-bar" id="${barId}" data-target="${target}">
+                    <span class="tsb-th-label"><i class="fa-solid fa-palette"></i> 管家</span>
+                    <select class="tsb-th-sort-select" title="选择后立即将当前脚本库按此方式排序">
+                        <option value="">排序脚本...</option>
+                        <option value="name_asc">首字母 A→Z</option>
+                        <option value="name_desc">首字母 Z→A</option>
+                        <option value="time_desc">导入时间 新→旧</option>
+                        <option value="time_asc">导入时间 旧→新</option>
+                        <option value="enabled_first">已启用优先</option>
+                        ${target === 'global' ? '<option value="bound_first">已绑美化优先</option>' : ''}
+                    </select>
+                    <button type="button" class="tsb-th-smart-btn" title="按括号标签、分隔符前缀、版本号自动分组（不覆盖手动固定项）">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i> 智能分组
+                    </button>
+                    ${target === 'global' ? `
+                        <button type="button" class="tsb-th-theme-grp-btn" title="把绑定了美化的脚本按主题归入文件夹">
+                            <i class="fa-solid fa-brush"></i> 按主题归组
+                        </button>
+                    ` : ''}
+                    <button type="button" class="tsb-th-open-btn" title="打开主题脚本管家完整分组界面">
+                        <i class="fa-solid fa-folder-tree"></i> 管理
+                    </button>
+                </div>
+            `);
+
+            $bar.find('.tsb-th-sort-select').on('change', function () {
+                const mode = String($(this).val() || '');
+                if (!mode) return;
+                if (applySortToNativeTrees(target, mode)) {
+                    const label = $(this).find('option:selected').text();
+                    notify(`已将${target === 'global' ? '全局' : target === 'character' ? '角色' : '预设'}脚本按「${label}」排好序！`, 'success');
+                }
+                $(this).val('');
+            });
+
+            $bar.find('.tsb-th-smart-btn').on('click', () => {
+                smartAutoGroupScripts(target);
+            });
+
+            $bar.find('.tsb-th-theme-grp-btn').on('click', () => {
+                autoGroupByThemeBindings();
+            });
+
+            $bar.find('.tsb-th-open-btn').on('click', () => {
+                modalState.groupTarget = target;
+                openModal('groups');
+            });
+
+            // 放在 VueDraggable 的父级外侧之前，绝不干扰 Vue 内部列表渲染与拖拽
+            const $wrapper = $container.parent();
+            if ($wrapper.length) {
+                $wrapper.before($bar);
+            } else {
+                $container.before($bar);
+            }
+        }
+    }
+
+    function scheduleTavernHelperInject() {
+        if (!getSettings().showInTavernHelper) return;
+        clearTimeout(thInjectTimer);
+        thInjectTimer = setTimeout(injectTavernHelperBars, 180);
+    }
+
+    // ==================== 快捷捆绑浮层 ====================
 
     function openQuickBindDialog(itemId, itemName, isFolder = false) {
         $('#tsb-quickbind-overlay').remove();
@@ -759,20 +1149,15 @@
         });
 
         $qb.on('click', '#tsb-qb-save', () => {
-            // 1. 先从所有已有规则中移除/加入 itemId
             const handledThemes = new Set();
             for (const b of settings.bindings) {
                 handledThemes.add(b.theme);
                 const hasIt = Array.isArray(b.scriptIds) && b.scriptIds.includes(itemId);
                 const shouldHave = boundThemeSet.has(b.theme);
-                if (shouldHave && !hasIt) {
-                    b.scriptIds = [...(b.scriptIds || []), itemId];
-                } else if (!shouldHave && hasIt) {
-                    b.scriptIds = b.scriptIds.filter(id => id !== itemId);
-                }
+                if (shouldHave && !hasIt) b.scriptIds = [...(b.scriptIds || []), itemId];
+                else if (!shouldHave && hasIt) b.scriptIds = b.scriptIds.filter(id => id !== itemId);
             }
 
-            // 2. 对于勾选了但尚未建过规则的主题，自动新建一条捆绑规则
             for (const t of boundThemeSet) {
                 if (!handledThemes.has(t)) {
                     settings.bindings.unshift({
@@ -790,12 +1175,66 @@
             saveSettings();
             closeQb();
             notify(`已更新「${itemName}」的美化捆绑（共 ${boundThemeSet.size} 个主题）`, 'success');
-            if (modalState.activeTab === 'groups') {
-                renderGroupsListOnly();
-            } else {
-                renderModal();
-            }
+            if (modalState.activeTab === 'groups') renderGroupsListOnly();
+            else renderModal();
         });
+    }
+
+    // ==================== 配置导入 / 导出 ====================
+
+    function exportConfigJson() {
+        const s = getSettings();
+        const payload = {
+            exportedAt: new Date().toISOString(),
+            version: STORAGE_VERSION,
+            bindings: s.bindings,
+            folderMeta: s.folderMeta,
+            pinnedScriptIds: s.pinnedScriptIds,
+            scriptTimestamps: s.scriptTimestamps,
+            minGroupSize: s.minGroupSize,
+            bindingSort: s.bindingSort,
+            groupSort: s.groupSort,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `ThemeScript-Binder-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        notify('已导出配置备份 JSON', 'success');
+    }
+
+    function importConfigJson() {
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = '.json,application/json';
+        input.onchange = async () => {
+            const file = input.files?.[0];
+            if (!file) return;
+            try {
+                const data = JSON.parse(await file.text());
+                const s = getSettings();
+                if (Array.isArray(data.bindings)) s.bindings = data.bindings;
+                if (data.folderMeta && typeof data.folderMeta === 'object') s.folderMeta = data.folderMeta;
+                if (Array.isArray(data.pinnedScriptIds)) s.pinnedScriptIds = data.pinnedScriptIds;
+                if (data.scriptTimestamps && typeof data.scriptTimestamps === 'object') {
+                    s.scriptTimestamps = { ...s.scriptTimestamps, ...data.scriptTimestamps };
+                }
+                if (typeof data.minGroupSize === 'number') s.minGroupSize = data.minGroupSize;
+                if (typeof data.bindingSort === 'string') s.bindingSort = data.bindingSort;
+                if (typeof data.groupSort === 'string') s.groupSort = data.groupSort;
+                saveSettings();
+                notify('配置导入成功！', 'success');
+                renderModal();
+            } catch (err) {
+                console.error('[ThemeScriptBinder] import failed:', err);
+                notify('导入失败：JSON 文件格式不正确', 'error');
+            }
+        };
+        input.click();
     }
 
     // ==================== 主弹窗管理 ====================
@@ -806,14 +1245,10 @@
         invalidateTreesCache();
         renderModal();
 
-        // 弹窗打开时才临时监听 Esc 键，平时零常驻监听
         $(document).off('keydown.tsb').on('keydown.tsb', (e) => {
             if (e.key === 'Escape') {
-                if ($('#tsb-quickbind-overlay').length) {
-                    $('#tsb-quickbind-overlay').remove();
-                } else {
-                    closeModal();
-                }
+                if ($('#tsb-quickbind-overlay').length) $('#tsb-quickbind-overlay').remove();
+                else closeModal();
             }
         });
     }
@@ -869,9 +1304,7 @@
             `);
             $('body').append($overlay);
 
-            $overlay.on('click', function (e) {
-                if (e.target === this) closeModal();
-            });
+            $overlay.on('click', function (e) { if (e.target === this) closeModal(); });
             $overlay.on('click', '#tsb-close-btn, #tsb-footer-close-btn', closeModal);
             $overlay.on('click', '.tsb-tab', function () {
                 const nextTab = $(this).data('tab');
@@ -886,13 +1319,9 @@
         $overlay.find(`.tsb-tab[data-tab="${modalState.activeTab}"]`).addClass('active');
 
         const $body = $('#tsb-modal-body');
-        if (modalState.activeTab === 'bindings') {
-            renderBindingsTab($body);
-        } else if (modalState.activeTab === 'groups') {
-            renderGroupsTab($body);
-        } else {
-            renderSettingsTab($body);
-        }
+        if (modalState.activeTab === 'bindings') renderBindingsTab($body);
+        else if (modalState.activeTab === 'groups') renderGroupsTab($body);
+        else renderSettingsTab($body);
     }
 
     // ==================== Tab 1: 主题捆绑 ====================
@@ -901,7 +1330,7 @@
         const settings = getSettings();
         const currentTheme = getCurrentTheme();
 
-        const html = `
+        $body.html(`
             <div class="tsb-toolbar">
                 <button type="button" class="tsb-btn-primary tsb-btn-sm" id="tsb-add-binding-btn">
                     <i class="fa-solid fa-plus"></i> 新建捆绑
@@ -912,8 +1341,8 @@
                 <select class="tsb-select" id="tsb-binding-sort" style="margin-left:auto; font-size:12px;">
                     <option value="current_first" ${settings.bindingSort === 'current_first' ? 'selected' : ''}>排序：当前使用优先</option>
                     <option value="default" ${settings.bindingSort === 'default' ? 'selected' : ''}>排序：最新创建优先</option>
-                    <option value="name_asc" ${settings.bindingSort === 'name_asc' ? 'selected' : ''}>排序：主题名 A→Z</option>
-                    <option value="name_desc" ${settings.bindingSort === 'name_desc' ? 'selected' : ''}>排序：主题名 Z→A</option>
+                    <option value="name_asc" ${settings.bindingSort === 'name_asc' ? 'selected' : ''}>排序：首字母 A→Z</option>
+                    <option value="name_desc" ${settings.bindingSort === 'name_desc' ? 'selected' : ''}>排序：首字母 Z→A</option>
                     <option value="scripts_desc" ${settings.bindingSort === 'scripts_desc' ? 'selected' : ''}>排序：脚本数 多→少</option>
                 </select>
             </div>
@@ -929,9 +1358,8 @@
 
             <div id="tsb-binding-editor-slot"></div>
             <div id="tsb-bindings-list"></div>
-        `;
+        `);
 
-        $body.html(html);
         $('#tsb-footer-status').html(`当前主题：<strong>${escapeHtml(currentTheme || '未知')}</strong>`);
 
         renderBindingEditorSlot();
@@ -944,10 +1372,7 @@
 
         $body.find('#tsb-capture-current-btn').on('click', () => {
             const theme = getCurrentTheme();
-            if (!theme) {
-                notify('未能获取到当前主题名称', 'warning');
-                return;
-            }
+            if (!theme) { notify('未能获取到当前主题名称', 'warning'); return; }
             const curScripts = getCurrentlyEnabledGlobalScriptIds();
             const curBg = getCurrentBackground();
             const curChar = getCurrentCharacterAvatar();
@@ -956,9 +1381,7 @@
             if (existing) {
                 existing.scriptIds = curScripts;
                 if (curBg) existing.background = curBg;
-                if (curChar && !existing.characters.includes(curChar)) {
-                    existing.characters.push(curChar);
-                }
+                if (curChar && !existing.characters.includes(curChar)) existing.characters.push(curChar);
                 modalState.editingBindingId = existing.id;
                 saveSettings();
                 notify(`已更新「${theme}」的当前状态，可在下方微调后保存`, 'info');
@@ -996,7 +1419,6 @@
             }, 150);
         });
 
-        // 事件委托处理卡片操作
         $body.find('#tsb-bindings-list')
             .on('click', '.tsb-apply-binding-btn', function () {
                 const b = settings.bindings.find(x => x.id === $(this).data('id'));
@@ -1056,18 +1478,13 @@
             });
         }
 
-        // 排序
         const sortMode = settings.bindingSort || 'current_first';
         if (sortMode === 'current_first') {
-            list.sort((a, b) => {
-                const aCur = a.theme === currentTheme ? 1 : 0;
-                const bCur = b.theme === currentTheme ? 1 : 0;
-                return bCur - aCur;
-            });
+            list.sort((a, b) => ((b.theme === currentTheme ? 1 : 0) - (a.theme === currentTheme ? 1 : 0)));
         } else if (sortMode === 'name_asc') {
-            list.sort((a, b) => (a.theme || '').localeCompare(b.theme || '', 'zh-CN'));
+            list.sort((a, b) => zhCollator.compare(a.theme || '', b.theme || ''));
         } else if (sortMode === 'name_desc') {
-            list.sort((a, b) => (b.theme || '').localeCompare(a.theme || '', 'zh-CN'));
+            list.sort((a, b) => zhCollator.compare(b.theme || '', a.theme || ''));
         } else if (sortMode === 'scripts_desc') {
             list.sort((a, b) => (b.scriptIds?.length || 0) - (a.scriptIds?.length || 0));
         }
@@ -1082,26 +1499,17 @@
             return;
         }
 
-        const html = list.map(b => {
+        $list.html(list.map(b => {
             const isCurrent = b.theme === currentTheme;
             const scriptBadges = (b.scriptIds || []).map(id => {
                 const entry = scriptIndex.get(id);
-                if (!entry) {
-                    return `<span class="tsb-badge tsb-badge-muted"><i class="fa-solid fa-question"></i> 已删除脚本</span>`;
-                }
+                if (!entry) return `<span class="tsb-badge tsb-badge-muted"><i class="fa-solid fa-question"></i> 已删除脚本</span>`;
                 const icon = entry.kind === 'folder' ? 'fa-folder' : 'fa-code';
                 return `<span class="tsb-badge tsb-badge-accent"><i class="fa-solid ${icon}"></i> ${escapeHtml(entry.item.name || '未命名')}</span>`;
             }).join('');
 
-            const bgBadge = b.background
-                ? `<span class="tsb-badge"><i class="fa-solid fa-image"></i> 背景：${escapeHtml(b.background)}</span>`
-                : '';
-
-            const charBadges = (b.characters || []).map(av => {
-                const cname = charMap.get(av) || av;
-                return `<span class="tsb-badge"><i class="fa-solid fa-user"></i> ${escapeHtml(cname)}</span>`;
-            }).join('');
-
+            const bgBadge = b.background ? `<span class="tsb-badge"><i class="fa-solid fa-image"></i> 背景：${escapeHtml(b.background)}</span>` : '';
+            const charBadges = (b.characters || []).map(av => `<span class="tsb-badge"><i class="fa-solid fa-user"></i> ${escapeHtml(charMap.get(av) || av)}</span>`).join('');
             const sourceBtn = b.sourceUrl
                 ? `<button type="button" class="tsb-btn tsb-btn-link tsb-btn-sm tsb-open-source-btn" data-url="${escapeHtml(b.sourceUrl)}" title="查看或复制美化原帖链接">
                        <i class="fa-solid fa-arrow-up-right-from-square"></i> 原帖
@@ -1137,9 +1545,7 @@
                     </div>
                 </div>
             `;
-        }).join('');
-
-        $list.html(html);
+        }).join(''));
     }
 
     function renderBindingEditorSlot() {
@@ -1147,10 +1553,7 @@
         if (!$slot.length) return;
 
         const editingId = modalState.editingBindingId;
-        if (!editingId) {
-            $slot.empty();
-            return;
-        }
+        if (!editingId) { $slot.empty(); return; }
 
         const settings = getSettings();
         const isNew = editingId === 'NEW';
@@ -1165,7 +1568,6 @@
         const selectedScripts = new Set(binding.scriptIds || []);
         const selectedChars = new Set(binding.characters || []);
 
-        // 预先构建反向映射，用来显示“哪些脚本已经被其他美化主题捆绑过”
         const scriptToThemes = buildScriptToThemesMap(settings.bindings);
         const getOtherBoundBadges = (id) => {
             const boundThemes = (scriptToThemes.get(id) || []).filter(t => t !== binding.theme);
@@ -1175,12 +1577,10 @@
             ).join('');
         };
 
-        // 1. 可搜索的主题选择器
         const themeListHtml = themes.map(t => {
             const isSel = t === binding.theme;
             const alreadyBadge = boundThemeNames.has(t) && t !== binding.theme
-                ? '<span class="tsb-badge tsb-badge-muted">已有规则</span>'
-                : '';
+                ? '<span class="tsb-badge tsb-badge-muted">已有规则</span>' : '';
             return `
                 <label class="tsb-check-item ${isSel ? 'is-selected' : ''}" data-search="${escapeHtml(t.toLowerCase())}">
                     <input type="radio" name="tsb-ed-theme-radio" class="tsb-ed-theme-radio" value="${escapeHtml(t)}" ${isSel ? 'checked' : ''}>
@@ -1190,17 +1590,15 @@
             `;
         }).join('');
 
-        // 2. 脚本勾选列表（带“已绑其他美化”提示）
         let scriptChecklistHtml = '';
         if (globalTrees.length === 0) {
             scriptChecklistHtml = `<div class="tsb-hint" style="padding:8px;">当前没有可用的酒馆助手全局脚本</div>`;
         } else {
             for (const item of globalTrees) {
                 if (item.type === 'folder') {
-                    const folderChecked = selectedScripts.has(item.id) ? 'checked' : '';
                     scriptChecklistHtml += `
                         <label class="tsb-check-item" data-search="${escapeHtml((item.name || '').toLowerCase())}">
-                            <input type="checkbox" class="tsb-ed-script-cb" value="${escapeHtml(item.id)}" ${folderChecked}>
+                            <input type="checkbox" class="tsb-ed-script-cb" value="${escapeHtml(item.id)}" ${selectedScripts.has(item.id) ? 'checked' : ''}>
                             <i class="fa-solid fa-folder" style="color:${escapeHtml(item.color || '#6ea8fe')};"></i>
                             <strong>${escapeHtml(item.name || '未命名分组')}</strong>
                             <span class="tsb-hint">（整组 ${(item.scripts || []).length} 个）</span>
@@ -1208,10 +1606,9 @@
                         </label>
                     `;
                     for (const sub of (item.scripts || [])) {
-                        const subChecked = selectedScripts.has(sub.id) ? 'checked' : '';
                         scriptChecklistHtml += `
                             <label class="tsb-check-item" style="padding-left:22px;" data-search="${escapeHtml((sub.name || '').toLowerCase())}">
-                                <input type="checkbox" class="tsb-ed-script-cb" value="${escapeHtml(sub.id)}" ${subChecked}>
+                                <input type="checkbox" class="tsb-ed-script-cb" value="${escapeHtml(sub.id)}" ${selectedScripts.has(sub.id) ? 'checked' : ''}>
                                 <i class="fa-solid fa-code" style="opacity:0.7;"></i>
                                 <span>${escapeHtml(sub.name || '未命名脚本')}</span>
                                 ${getOtherBoundBadges(sub.id)}
@@ -1219,10 +1616,9 @@
                         `;
                     }
                 } else {
-                    const checked = selectedScripts.has(item.id) ? 'checked' : '';
                     scriptChecklistHtml += `
                         <label class="tsb-check-item" data-search="${escapeHtml((item.name || '').toLowerCase())}">
-                            <input type="checkbox" class="tsb-ed-script-cb" value="${escapeHtml(item.id)}" ${checked}>
+                            <input type="checkbox" class="tsb-ed-script-cb" value="${escapeHtml(item.id)}" ${selectedScripts.has(item.id) ? 'checked' : ''}>
                             <i class="fa-solid fa-code" style="opacity:0.7;"></i>
                             <span>${escapeHtml(item.name || '未命名脚本')}</span>
                             ${getOtherBoundBadges(item.id)}
@@ -1232,7 +1628,6 @@
             }
         }
 
-        // 3. 角色列表
         const charChecklistHtml = allChars.length === 0
             ? `<div class="tsb-hint" style="padding:8px;">暂无角色卡</div>`
             : allChars.map(c => `
@@ -1296,7 +1691,6 @@
             </div>
         `);
 
-        // 异步懒加载背景图列表（不阻塞弹窗秒开）
         if (cachedBackgrounds.length === 0) {
             fetchAllBackgroundsLazy().then(bgs => {
                 const $bgSel = $('#tsb-ed-bg');
@@ -1339,10 +1733,7 @@
 
         $ed.find('#tsb-ed-save').on('click', () => {
             const theme = String($ed.find('.tsb-ed-theme-radio:checked').val() || '').trim();
-            if (!theme) {
-                notify('请先选择一个美化主题', 'warning');
-                return;
-            }
+            if (!theme) { notify('请先选择一个美化主题', 'warning'); return; }
             const scriptIds = $ed.find('.tsb-ed-script-cb:checked').toArray().map(el => el.value);
             const background = String($ed.find('#tsb-ed-bg').val() || '');
             const characters = $ed.find('.tsb-ed-char-cb:checked').toArray().map(el => el.value);
@@ -1360,13 +1751,7 @@
                     dup.note = note;
                 } else {
                     settings.bindings.unshift({
-                        id: uuid(),
-                        theme,
-                        scriptIds,
-                        background,
-                        characters,
-                        sourceUrl,
-                        note,
+                        id: uuid(), theme, scriptIds, background, characters, sourceUrl, note,
                     });
                 }
             } else {
@@ -1416,37 +1801,44 @@
                     <option value="enabled" ${modalState.groupFilter === 'enabled' ? 'selected' : ''}>筛选：仅已启用</option>
                     <option value="ungrouped" ${modalState.groupFilter === 'ungrouped' ? 'selected' : ''}>筛选：仅未分组</option>
                 </select>
-                <select class="tsb-select" id="tsb-grp-sort">
+                <select class="tsb-select" id="tsb-grp-sort" title="导入时间：新导入脚本记录精确时间，旧脚本按原导入先后顺序">
                     <option value="original" ${settings.groupSort === 'original' ? 'selected' : ''}>排序：助手原顺序</option>
-                    <option value="name_asc" ${settings.groupSort === 'name_asc' ? 'selected' : ''}>排序：名称 A→Z</option>
-                    <option value="name_desc" ${settings.groupSort === 'name_desc' ? 'selected' : ''}>排序：名称 Z→A</option>
+                    <option value="name_asc" ${settings.groupSort === 'name_asc' ? 'selected' : ''}>排序：首字母 A→Z</option>
+                    <option value="name_desc" ${settings.groupSort === 'name_desc' ? 'selected' : ''}>排序：首字母 Z→A</option>
+                    <option value="time_desc" ${settings.groupSort === 'time_desc' ? 'selected' : ''}>排序：导入时间 新→旧</option>
+                    <option value="time_asc" ${settings.groupSort === 'time_asc' ? 'selected' : ''}>排序：导入时间 旧→新</option>
                     <option value="enabled_first" ${settings.groupSort === 'enabled_first' ? 'selected' : ''}>排序：已启用优先</option>
                     <option value="bound_first" ${settings.groupSort === 'bound_first' ? 'selected' : ''}>排序：已绑美化优先</option>
                 </select>
             </div>
 
             <div class="tsb-toolbar">
-                <button type="button" class="tsb-btn-primary tsb-btn-sm" id="tsb-new-folder-btn">
+                <button type="button" class="tsb-btn-primary tsb-btn-sm" id="tsb-smart-group-btn" title="自动识别括号标签、分隔符前缀、版本号和共同前缀；不会动已📌手动固定的脚本">
+                    <i class="fa-solid fa-wand-magic-sparkles"></i> 智能整理
+                </button>
+                <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-new-folder-btn">
                     <i class="fa-solid fa-folder-plus"></i> 新建分组
                 </button>
                 <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-toggle-batch-btn">
-                    <i class="fa-solid fa-list-check"></i> ${modalState.batchMode ? '退出批量整理' : '批量整理模式'}
+                    <i class="fa-solid fa-list-check"></i> ${modalState.batchMode ? '退出批量' : '批量整理'}
                 </button>
                 ${target === 'global' ? `
                     <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-auto-group-btn" title="将已绑定给美化主题的脚本自动归入对应的主题文件夹">
-                        <i class="fa-solid fa-wand-sparkles"></i> 一键按主题归组
+                        <i class="fa-solid fa-brush"></i> 按主题归组
                     </button>
                 ` : ''}
+                <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-sync-sort-native-btn" title="把当前的排序顺序永久同步写回酒馆助手原生列表">
+                    <i class="fa-solid fa-arrow-down-a-z"></i> 同步排序到助手
+                </button>
             </div>
 
             <div id="tsb-groups-list"></div>
         `);
 
-        $('#tsb-footer-status').text('直接同步酒馆助手原生文件夹 · 可直接点「绑美化」');
+        $('#tsb-footer-status').text('📌 图钉=手动固定，智能整理不覆盖 · 可点「绑美化」');
 
         renderGroupsListOnly();
 
-        // 顶部控件事件
         $body.find('#tsb-grp-target').on('change', function () {
             modalState.groupTarget = String($(this).val());
             modalState.selectedScriptIds.clear();
@@ -1473,6 +1865,24 @@
             renderGroupsListOnly();
         });
 
+        $body.find('#tsb-smart-group-btn').on('click', () => {
+            if (smartAutoGroupScripts(target)) {
+                renderGroupsListOnly();
+            }
+        });
+
+        $body.find('#tsb-sync-sort-native-btn').on('click', () => {
+            const mode = settings.groupSort || 'original';
+            if (mode === 'original') {
+                notify('请先在上方「排序」下拉框选择一个排序方式（如首字母或导入时间）', 'warning');
+                return;
+            }
+            if (applySortToNativeTrees(target, mode)) {
+                notify('已将当前排序同步写回酒馆助手原生列表！', 'success');
+                renderGroupsListOnly();
+            }
+        });
+
         $body.find('#tsb-new-folder-btn').on('click', () => {
             const name = prompt('请输入新分组名称（例如：美化配套、状态栏、工具脚本）：');
             if (!name || !name.trim()) return;
@@ -1488,7 +1898,7 @@
         $body.find('#tsb-toggle-batch-btn').on('click', function () {
             modalState.batchMode = !modalState.batchMode;
             if (!modalState.batchMode) modalState.selectedScriptIds.clear();
-            $(this).html(`<i class="fa-solid fa-list-check"></i> ${modalState.batchMode ? '退出批量整理' : '批量整理模式'}`);
+            $(this).html(`<i class="fa-solid fa-list-check"></i> ${modalState.batchMode ? '退出批量' : '批量整理'}`);
             renderGroupsListOnly();
         });
 
@@ -1497,12 +1907,20 @@
             renderGroupsListOnly();
         });
 
-        // 列表容器采用事件委托，哪怕有上百个脚本也只绑定一次监听器，极致流畅
+        // 事件委托
         $body.find('#tsb-groups-list')
             .on('click', '.tsb-folder-toggle-collapse', function () {
                 const fid = $(this).data('folder-id');
                 if (modalState.collapsedFolders.has(fid)) modalState.collapsedFolders.delete(fid);
                 else modalState.collapsedFolders.add(fid);
+                renderGroupsListOnly();
+            })
+            .on('click', '.tsb-pin-btn', function (e) {
+                e.stopPropagation();
+                const sid = String($(this).data('id'));
+                const nowPinned = !isScriptPinned(sid);
+                setScriptsPinned([sid], nowPinned);
+                notify(nowPinned ? '已固定：智能整理将跳过此脚本' : '已取消固定：智能整理将重新处理此脚本', 'info');
                 renderGroupsListOnly();
             })
             .on('click', '.tsb-quickbind-btn', function (e) {
@@ -1516,24 +1934,13 @@
                 e.stopPropagation();
                 const fid = String($(this).data('folder-id'));
                 const curUrl = settings.folderMeta[fid]?.sourceUrl || '';
-                if (curUrl) {
-                    const choice = prompt(`当前分组原帖链接（留空保存可清除，或先复制下方链接）：`, curUrl);
-                    if (choice === null) return;
-                    const trimmed = choice.trim();
-                    if (trimmed) {
-                        settings.folderMeta[fid] = { ...(settings.folderMeta[fid] || {}), sourceUrl: trimmed };
-                    } else {
-                        delete settings.folderMeta[fid];
-                    }
-                    saveSettings();
-                    renderGroupsListOnly();
-                } else {
-                    const input = prompt('为此分组添加原帖/来源链接（可选，方便以后找更新）：', '');
-                    if (!input || !input.trim()) return;
-                    settings.folderMeta[fid] = { ...(settings.folderMeta[fid] || {}), sourceUrl: input.trim() };
-                    saveSettings();
-                    renderGroupsListOnly();
-                }
+                const choice = prompt(curUrl ? '修改分组原帖链接（留空保存可清除）：' : '为此分组添加原帖/来源链接（可选）：', curUrl);
+                if (choice === null) return;
+                const trimmed = choice.trim();
+                if (trimmed) settings.folderMeta[fid] = { ...(settings.folderMeta[fid] || {}), sourceUrl: trimmed };
+                else delete settings.folderMeta[fid];
+                saveSettings();
+                renderGroupsListOnly();
             })
             .on('click', '.tsb-open-folder-url-btn', function (e) {
                 e.stopPropagation();
@@ -1566,14 +1973,13 @@
                 }
             })
             .on('change', '.tsb-toggle-item', function () {
-                const id = String($(this).data('id'));
-                toggleItemEnabled(target, id, $(this).is(':checked'));
+                toggleItemEnabled(target, String($(this).data('id')), $(this).is(':checked'));
                 renderGroupsListOnly();
             })
             .on('change', '.tsb-move-single', function () {
                 const sid = String($(this).data('script-id'));
                 const dest = String($(this).val());
-                if (moveScriptsToFolder(target, [sid], dest)) {
+                if (moveScriptsToFolder(target, [sid], dest, { markPinned: true })) {
                     renderGroupsListOnly();
                 }
             })
@@ -1584,22 +1990,16 @@
                 $('#tsb-batch-count').text(modalState.selectedScriptIds.size);
             })
             .on('click', '#tsb-batch-move-btn', () => {
-                if (modalState.selectedScriptIds.size === 0) {
-                    notify('请先勾选至少一个脚本', 'warning');
-                    return;
-                }
+                if (modalState.selectedScriptIds.size === 0) { notify('请先勾选至少一个脚本', 'warning'); return; }
                 const dest = String($('#tsb-batch-dest').val());
-                if (moveScriptsToFolder(target, Array.from(modalState.selectedScriptIds), dest)) {
-                    notify(`已移动 ${modalState.selectedScriptIds.size} 个脚本`, 'success');
+                if (moveScriptsToFolder(target, Array.from(modalState.selectedScriptIds), dest, { markPinned: true })) {
+                    notify(`已移动并固定 ${modalState.selectedScriptIds.size} 个脚本`, 'success');
                     modalState.selectedScriptIds.clear();
                     renderGroupsListOnly();
                 }
             })
             .on('click', '#tsb-batch-new-folder-btn', () => {
-                if (modalState.selectedScriptIds.size === 0) {
-                    notify('请先勾选至少一个脚本', 'warning');
-                    return;
-                }
+                if (modalState.selectedScriptIds.size === 0) { notify('请先勾选至少一个脚本', 'warning'); return; }
                 const name = prompt('请输入新分组名称：');
                 if (!name || !name.trim()) return;
                 const trees = getScriptTreesSafe(target, true);
@@ -1630,38 +2030,21 @@
         const settings = getSettings();
         const target = modalState.groupTarget;
         const trees = getScriptTreesSafe(target, true);
-        const scriptToThemes = target === 'global' ? buildScriptToThemesMap(settings.bindings) : new Map();
+        const scriptToThemes = target === 'global' ? buildScriptToThemesMap(settings.bindings) : null;
+        const pinnedSet = new Set(settings.pinnedScriptIds || []);
 
-        let folders = trees.filter(x => x.type === 'folder');
-        let rootScripts = trees.filter(x => x.type !== 'folder');
+        const folders = trees.filter(x => x.type === 'folder');
+        const rootScripts = trees.filter(x => x.type !== 'folder');
         const q = modalState.groupSearch.trim().toLowerCase();
         const sortMode = settings.groupSort || 'original';
 
         const getThemesFor = (id, parentId = null) => {
+            if (!scriptToThemes) return [];
             const set = new Set(scriptToThemes.get(id) || []);
             if (parentId) {
                 for (const t of (scriptToThemes.get(parentId) || [])) set.add(t);
             }
             return Array.from(set);
-        };
-
-        const sortItems = (arr, parentId = null) => {
-            if (sortMode === 'original') return arr;
-            const copy = arr.slice();
-            if (sortMode === 'name_asc') {
-                copy.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'zh-CN'));
-            } else if (sortMode === 'name_desc') {
-                copy.sort((a, b) => (b.name || '').localeCompare(a.name || '', 'zh-CN'));
-            } else if (sortMode === 'enabled_first') {
-                copy.sort((a, b) => (b.enabled ? 1 : 0) - (a.enabled ? 1 : 0));
-            } else if (sortMode === 'bound_first') {
-                copy.sort((a, b) => {
-                    const aHas = getThemesFor(a.id, parentId).length > 0 ? 1 : 0;
-                    const bHas = getThemesFor(b.id, parentId).length > 0 ? 1 : 0;
-                    return bHas - aHas;
-                });
-            }
-            return copy;
         };
 
         const matchScript = (s) => {
@@ -1685,6 +2068,7 @@
             ).join('');
             const checked = modalState.selectedScriptIds.has(s.id) ? 'checked' : '';
             const shortInfo = (s.info || '').replace(/<[^>]+>/g, '').trim();
+            const pinned = pinnedSet.has(s.id);
 
             return `
                 <div class="tsb-script-row">
@@ -1699,12 +2083,15 @@
                         </div>
                     </div>
                     <div class="tsb-script-ctrl">
+                        <button type="button" class="tsb-btn tsb-btn-sm tsb-btn-pin tsb-pin-btn ${pinned ? 'is-pinned' : ''}" data-id="${escapeHtml(s.id)}" title="${pinned ? '已手动固定（智能整理不会移动它），点击取消固定' : '点击固定当前位置，防止智能整理移动'}">
+                            <i class="fa-solid fa-thumbtack"></i>
+                        </button>
                         ${target === 'global' ? `
                             <button type="button" class="tsb-btn tsb-btn-sm tsb-quickbind-btn" data-id="${escapeHtml(s.id)}" data-name="${escapeHtml(s.name || '未命名')}" data-is-folder="0" title="直接捆绑/解绑美化主题">
                                 <i class="fa-solid fa-palette"></i> 绑美化
                             </button>
                         ` : ''}
-                        <select class="tsb-select tsb-move-single" data-script-id="${escapeHtml(s.id)}" style="padding:3px 6px; font-size:12px; max-width:118px;">
+                        <select class="tsb-select tsb-move-single" data-script-id="${escapeHtml(s.id)}" style="padding:3px 6px; font-size:12px; max-width:112px;">
                             ${folderSelectOptions(parentFolderId)}
                         </select>
                         <label class="tsb-switch" title="开启/关闭脚本">
@@ -1718,14 +2105,14 @@
 
         let html = '';
 
-        // 1. 渲染分组
         if (modalState.groupFilter !== 'ungrouped') {
-            const sortedFolders = sortItems(folders, null);
+            const sortedFolders = sortScriptItems(folders, sortMode, { scriptToThemes });
             for (const f of sortedFolders) {
                 const folderNameMatches = q && (f.name || '').toLowerCase().includes(q);
-                const visibleScripts = sortItems(
+                const visibleScripts = sortScriptItems(
                     (f.scripts || []).filter(s => folderNameMatches || matchScript(s)),
-                    f.id
+                    sortMode,
+                    { scriptToThemes, parentId: f.id }
                 );
                 if (q && !folderNameMatches && visibleScripts.length === 0) continue;
                 if (modalState.groupFilter === 'enabled' && !f.enabled && visibleScripts.length === 0) continue;
@@ -1783,8 +2170,7 @@
             }
         }
 
-        // 2. 渲染未分组脚本
-        const visibleRoot = sortItems(rootScripts.filter(matchScript), null);
+        const visibleRoot = sortScriptItems(rootScripts.filter(matchScript), sortMode, { scriptToThemes });
         html += `
             <div class="tsb-folder-block">
                 <div class="tsb-folder-head" style="cursor:default;">
@@ -1802,7 +2188,6 @@
             </div>
         `;
 
-        // 3. 批量操作悬浮条
         if (modalState.batchMode) {
             html += `
                 <div class="tsb-batch-bar">
@@ -1842,8 +2227,29 @@
 
             <div class="tsb-setting-row">
                 <div>
+                    <strong>在酒馆助手原生页面显示分组与排序条</strong>
+                    <div class="tsb-hint">开启后，在酒馆助手扩展的脚本库上方直接显示「首字母 / 导入时间排序」和「智能分组」快捷条；关闭后立即隐藏，不留残留。</div>
+                </div>
+                <label class="tsb-switch">
+                    <input type="checkbox" id="tsb-set-show-th" ${s.showInTavernHelper ? 'checked' : ''}>
+                    <span class="tsb-slider"></span>
+                </label>
+            </div>
+
+            <div class="tsb-setting-row">
+                <div>
+                    <strong>智能整理最小成组数量</strong>
+                    <div class="tsb-hint">至少有几个同特征（标签/前缀/版本号）脚本时才自动建组。</div>
+                </div>
+                <select class="tsb-select" id="tsb-set-min-group" style="width:76px;">
+                    ${[2, 3, 4, 5].map(n => `<option value="${n}" ${Number(s.minGroupSize) === n ? 'selected' : ''}>${n} 个</option>`).join('')}
+                </select>
+            </div>
+
+            <div class="tsb-setting-row">
+                <div>
                     <strong>独占美化脚本（推荐开启）</strong>
-                    <div class="tsb-hint">切换主题时，自动关闭“其他主题捆绑过”的专属脚本，防止不同美化互相冲突；未在任何捆绑中出现过的通用脚本不受影响。</div>
+                    <div class="tsb-hint">切换主题时，自动关闭“其他主题捆绑过”的专属脚本，防止不同美化互相冲突；通用脚本不受影响。</div>
                 </div>
                 <label class="tsb-switch">
                     <input type="checkbox" id="tsb-set-exclusive" ${s.exclusiveScripts ? 'checked' : ''}>
@@ -1854,7 +2260,7 @@
             <div class="tsb-setting-row">
                 <div>
                     <strong>切换角色时自动切换对应美化与脚本</strong>
-                    <div class="tsb-hint">如果你在捆绑规则里给某套美化选择了特定角色，切到该角色聊天时会自动应用整套美化、脚本和背景。</div>
+                    <div class="tsb-hint">给某套美化绑定角色后，切到该角色聊天时会自动套用整套美化、脚本和背景。</div>
                 </div>
                 <label class="tsb-switch">
                     <input type="checkbox" id="tsb-set-autochar" ${s.autoSwitchOnChar ? 'checked' : ''}>
@@ -1865,7 +2271,7 @@
             <div class="tsb-setting-row">
                 <div>
                     <strong>切换背景时同时锁定为当前聊天背景</strong>
-                    <div class="tsb-hint">默认仅修改全局背景；如果当前聊天锁定了专属背景，开启此项会直接覆盖锁定背景。</div>
+                    <div class="tsb-hint">默认仅修改全局背景；开启后可覆盖当前聊天锁定的专属背景。</div>
                 </div>
                 <label class="tsb-switch">
                     <input type="checkbox" id="tsb-set-lockbg" ${s.lockBgOnChat ? 'checked' : ''}>
@@ -1883,15 +2289,35 @@
                     <span class="tsb-slider"></span>
                 </label>
             </div>
+
+            <div class="tsb-setting-row">
+                <div>
+                    <strong>配置备份与跨设备同步 (JSON)</strong>
+                    <div class="tsb-hint">导入/导出你的主题捆绑规则、原帖链接、固定脚本和导入时间记录。</div>
+                </div>
+                <div class="tsb-inline-row">
+                    <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-export-cfg-btn"><i class="fa-solid fa-download"></i> 导出</button>
+                    <button type="button" class="tsb-btn tsb-btn-sm" id="tsb-import-cfg-btn"><i class="fa-solid fa-upload"></i> 导入</button>
+                </div>
+            </div>
         `);
 
-        $('#tsb-footer-status').text('v1.1.0 · 弹窗关闭即销毁 DOM，平时零性能占用');
+        $('#tsb-footer-status').text('v1.2.0 · 零全局观察器，轻量不卡酒馆');
 
         $body.find('#tsb-set-enabled').on('change', function () { s.enabled = $(this).is(':checked'); saveSettings(); });
+        $body.find('#tsb-set-show-th').on('change', function () {
+            s.showInTavernHelper = $(this).is(':checked');
+            saveSettings();
+            if (s.showInTavernHelper) injectTavernHelperBars();
+            else removeTavernHelperInjectedBars();
+        });
+        $body.find('#tsb-set-min-group').on('change', function () { s.minGroupSize = Number($(this).val()) || 2; saveSettings(); });
         $body.find('#tsb-set-exclusive').on('change', function () { s.exclusiveScripts = $(this).is(':checked'); saveSettings(); });
         $body.find('#tsb-set-autochar').on('change', function () { s.autoSwitchOnChar = $(this).is(':checked'); saveSettings(); });
         $body.find('#tsb-set-lockbg').on('change', function () { s.lockBgOnChat = $(this).is(':checked'); saveSettings(); });
         $body.find('#tsb-set-toast').on('change', function () { s.showToast = $(this).is(':checked'); saveSettings(); });
+        $body.find('#tsb-export-cfg-btn').on('click', exportConfigJson);
+        $body.find('#tsb-import-cfg-btn').on('click', importConfigJson);
     }
 
     // ==================== 扩展面板入口 & 魔棒快捷按钮 ====================
@@ -1911,7 +2337,7 @@
                     <div class="inline-drawer-content" id="tsb_drawer_content">
                         <div class="tsb-inline-card">
                             <div class="tsb-hint">
-                                美化主题与酒馆助手脚本一键捆绑联动，支持快捷分组、原帖记录与移动端安全区适配。
+                                美化主题与酒馆助手脚本一键捆绑联动；支持智能分组、首字母/导入时间排序，并可选嵌入酒馆助手原生页面。
                             </div>
                             <div class="tsb-inline-row">
                                 <button type="button" class="tsb-btn-primary" id="tsb-open-bindings-btn">
@@ -1960,14 +2386,26 @@
         mountExtensionSettingsUI();
         mountWandButton();
 
+        // 首次记录现有脚本顺序时间戳，为“导入时间排序”打基准
+        if (isTavernHelperReady()) {
+            getScriptTreesSafe('global', false);
+        }
+
+        // 监听美化主题下拉框切换
         $(document).off('change.tsb', '#themes').on('change.tsb', '#themes', onThemeDropdownChanged);
+
+        // 轻量按需挂载酒馆助手原生页面工具条：仅当用户点击扩展设置区时检查，零 MutationObserver
+        $('#extensions_settings, #extensions_settings2')
+            .off('click.tsb_th')
+            .on('click.tsb_th', scheduleTavernHelperInject);
+        scheduleTavernHelperInject();
 
         const ctx = getCtx();
         if (ctx?.eventSource && ctx?.eventTypes?.CHAT_CHANGED) {
             ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, onChatChanged);
         }
 
-        console.log('[ThemeScriptBinder] 主题脚本管家 v1.1.0 已加载');
+        console.log('[ThemeScriptBinder] 主题脚本管家 v1.2.0 已加载');
     }
 
     jQuery(() => {
