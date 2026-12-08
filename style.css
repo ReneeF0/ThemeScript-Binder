@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Theme & Script Binder (主题脚本管家) v1.6.0
+   Theme & Script Binder (主题脚本管家) v1.6.1
    极简清透相册美学 · 自动适配酒馆浅色/深色美化 · 零 GPU 模糊轻量架构
    ========================================================================== */
 
@@ -1057,4 +1057,75 @@
     .tsb-script-desc {
         max-width: 210px;
     }
+}
+
+/* ---- 各脚本独立原帖链接组合胶囊 & 编辑行 ---- */
+.tsb-pill-group {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    border-radius: var(--tsb-radius-pill);
+    background: var(--tsb-surface-2);
+    border: 1px solid var(--tsb-border);
+    overflow: hidden;
+}
+
+.tsb-pill-group.is-picked {
+    background: var(--tsb-accent-soft-hover);
+    border-color: var(--tsb-accent);
+}
+
+.tsb-pill-group .tsb-radio-pill,
+.tsb-pill-group .tsb-badge {
+    border: none;
+    background: transparent;
+    border-radius: 0;
+}
+
+.tsb-pill-link-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px 8px 4px 6px;
+    border: none;
+    border-left: 1px solid var(--tsb-border);
+    background: transparent;
+    color: var(--tsb-accent);
+    font-size: 11px;
+    cursor: pointer;
+    line-height: 1;
+    transition: background 0.14s ease;
+}
+
+.tsb-pill-link-btn:hover {
+    background: var(--tsb-accent-soft);
+}
+
+.tsb-script-urls-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    border-radius: var(--tsb-radius-sm);
+    background: var(--tsb-surface-2);
+    border: 1px solid var(--tsb-border);
+    margin-top: 6px;
+}
+
+.tsb-script-url-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.tsb-script-url-row span {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--tsb-text);
+    word-break: break-word;
+}
+
+.tsb-script-url-row input {
+    padding: 6px 10px;
+    font-size: 12px;
 }

@@ -21,6 +21,7 @@
         activeBindingId: '',
         bindings: [],
         folderMeta: {},
+        scriptMeta: {},
         pinnedScriptIds: [],
         scriptTimestamps: {},
     };
@@ -76,6 +77,7 @@
         }
         if (!Array.isArray(s.pinnedScriptIds)) s.pinnedScriptIds = [];
         if (!s.folderMeta || typeof s.folderMeta !== 'object') s.folderMeta = {};
+        if (!s.scriptMeta || typeof s.scriptMeta !== 'object') s.scriptMeta = {};
         if (!s.scriptTimestamps || typeof s.scriptTimestamps !== 'object') s.scriptTimestamps = {};
         return s;
     }
@@ -157,6 +159,25 @@
                 .catch(() => prompt('请复制链接：', clean));
         } else {
             prompt('请复制链接：', clean);
+        }
+    }
+
+    function getItemSourceUrl(id) {
+        if (!id) return '';
+        const s = getSettings();
+        return s.scriptMeta[id]?.sourceUrl || s.folderMeta[id]?.sourceUrl || '';
+    }
+
+    function setItemSourceUrl(id, url, isFolder = false) {
+        if (!id) return;
+        const s = getSettings();
+        const store = isFolder ? s.folderMeta : s.scriptMeta;
+        const trimmed = String(url || '').trim();
+        if (trimmed) {
+            store[id] = { ...(store[id] || {}), sourceUrl: trimmed };
+        } else if (store[id]) {
+            delete store[id].sourceUrl;
+            if (Object.keys(store[id]).length === 0) delete store[id];
         }
     }
 
@@ -1440,39 +1461,71 @@
         const settings = getSettings();
         if (!settings.bindings.length) {
             notify('暂无美化方案', 'warning');
-            return;
+            return false;
         }
         const trees = getScriptTreesSafe('global', false);
         const index = indexScriptTrees(trees);
-        let movedTotal = 0;
+        const existingFolderNames = new Set(trees.filter(x => x.type === 'folder').map(x => x.name));
+
+        // 预先统计将要移动的脚本与新建的分组，弹出确认防止误触
+        const plan = [];
+        let previewMoveCount = 0;
+        let previewNewFolders = 0;
+        const plannedFolderNames = new Set(existingFolderNames);
 
         for (let i = 0; i < settings.bindings.length; i++) {
             const b = settings.bindings[i];
             if (!Array.isArray(b.scriptIds) || b.scriptIds.length === 0) continue;
 
-            const scriptIdsToMove = b.scriptIds.filter(id => index.get(id)?.kind === 'script');
+            const folderName = `🎨 ${getBindingDisplayName(b)}`;
+            const scriptIdsToMove = b.scriptIds.filter(id => {
+                const entry = index.get(id);
+                if (!entry || entry.kind !== 'script') return false;
+                // 已经在目标文件夹里的就不重复计数
+                if (entry.parent && entry.parent.name === folderName) return false;
+                return true;
+            });
             if (scriptIdsToMove.length === 0) continue;
 
-            const folderName = `🎨 ${getBindingDisplayName(b)}`;
-            const curTrees = getScriptTreesSafe('global', false);
-            let folder = curTrees.find(x => x.type === 'folder' && x.name === folderName);
-            if (!folder) {
-                folder = createFolder('global', folderName, FOLDER_COLORS[i % FOLDER_COLORS.length]);
+            if (!plannedFolderNames.has(folderName)) {
+                plannedFolderNames.add(folderName);
+                previewNewFolders++;
             }
-            if (folder && moveScriptsToFolder('global', scriptIdsToMove, folder.id, { markPinned: true })) {
-                if (b.sourceUrl) {
-                    settings.folderMeta[folder.id] = { ...(settings.folderMeta[folder.id] || {}), sourceUrl: b.sourceUrl };
+            previewMoveCount += scriptIdsToMove.length;
+            plan.push({ binding: b, folderName, scriptIdsToMove, colorIdx: i });
+        }
+
+        if (previewMoveCount === 0) {
+            notify('所有绑定脚本都已在对应美化分组中', 'info');
+            return false;
+        }
+
+        const folderTip = previewNewFolders > 0 ? `，并新建 ${previewNewFolders} 个美化文件夹` : '';
+        if (!confirm(`确定执行「按美化归组」吗？\n将把 ${previewMoveCount} 个已绑定脚本归入对应文件夹${folderTip}。`)) {
+            return false;
+        }
+
+        let movedTotal = 0;
+        for (const step of plan) {
+            const curTrees = getScriptTreesSafe('global', false);
+            let folder = curTrees.find(x => x.type === 'folder' && x.name === step.folderName);
+            if (!folder) {
+                folder = createFolder('global', step.folderName, FOLDER_COLORS[step.colorIdx % FOLDER_COLORS.length]);
+            }
+            if (folder && moveScriptsToFolder('global', step.scriptIdsToMove, folder.id, { markPinned: true })) {
+                if (step.binding.sourceUrl) {
+                    settings.folderMeta[folder.id] = { ...(settings.folderMeta[folder.id] || {}), sourceUrl: step.binding.sourceUrl };
                 }
-                movedTotal += scriptIdsToMove.length;
+                movedTotal += step.scriptIdsToMove.length;
             }
         }
 
         if (movedTotal > 0) {
             saveSettings();
             notify(`已按方案归组 ${movedTotal} 个脚本`, 'success');
-        } else {
-            notify('没有可归类的绑定脚本', 'info');
+            return true;
         }
+        return false;
     }
 
     // ==================== 酒馆助手原生页面清透胶囊工具条 ====================
@@ -1776,6 +1829,7 @@
             version: STORAGE_VERSION,
             bindings: s.bindings,
             folderMeta: s.folderMeta,
+            scriptMeta: s.scriptMeta,
             pinnedScriptIds: s.pinnedScriptIds,
             scriptTimestamps: s.scriptTimestamps,
             minGroupSize: s.minGroupSize,
@@ -1806,6 +1860,7 @@
                 const s = getSettings();
                 if (Array.isArray(data.bindings)) s.bindings = data.bindings;
                 if (data.folderMeta && typeof data.folderMeta === 'object') s.folderMeta = data.folderMeta;
+                if (data.scriptMeta && typeof data.scriptMeta === 'object') s.scriptMeta = { ...s.scriptMeta, ...data.scriptMeta };
                 if (Array.isArray(data.pinnedScriptIds)) s.pinnedScriptIds = data.pinnedScriptIds;
                 if (data.scriptTimestamps && typeof data.scriptTimestamps === 'object') {
                     s.scriptTimestamps = { ...s.scriptTimestamps, ...data.scriptTimestamps };
@@ -2121,16 +2176,40 @@
             const scriptBadges = (b.scriptIds || []).map(id => {
                 const entry = scriptIndex.get(id);
                 if (!entry) return `<span class="tsb-badge tsb-badge-muted"><i class="fa-solid fa-question"></i> 已删除脚本</span>`;
+                const sUrl = getItemSourceUrl(id);
+                const linkBtn = sUrl
+                    ? `<button type="button" class="tsb-pill-link-btn tsb-open-source-btn" data-url="${escapeHtml(sUrl)}" title="打开/复制此脚本原帖"><i class="fa-solid fa-arrow-up-right-from-square"></i></button>`
+                    : '';
+
                 if (isSingleMode) {
                     const isPicked = id === preferredId;
+                    if (linkBtn) {
+                        return `
+                            <span class="tsb-pill-group ${isPicked ? 'is-picked' : ''}">
+                                <button type="button" class="tsb-radio-pill tsb-pick-single-pill ${isPicked ? 'is-picked' : ''}" data-binding-id="${escapeHtml(b.id)}" data-script-id="${escapeHtml(id)}" title="点击仅启用此脚本">
+                                    <i class="fa-solid ${isPicked ? 'fa-circle-dot' : 'fa-circle'}" style="font-size:10px;"></i>
+                                    <span>${escapeHtml(entry.item.name || '未命名')}</span>
+                                </button>
+                                ${linkBtn}
+                            </span>
+                        `;
+                    }
                     return `
-                        <button type="button" class="tsb-radio-pill tsb-pick-single-pill ${isPicked ? 'is-picked' : ''}" data-binding-id="${escapeHtml(b.id)}" data-script-id="${escapeHtml(id)}" title="点击仅启用此脚本并关闭同组其他脚本">
+                        <button type="button" class="tsb-radio-pill tsb-pick-single-pill ${isPicked ? 'is-picked' : ''}" data-binding-id="${escapeHtml(b.id)}" data-script-id="${escapeHtml(id)}" title="点击仅启用此脚本">
                             <i class="fa-solid ${isPicked ? 'fa-circle-dot' : 'fa-circle'}" style="font-size:10px;"></i>
                             <span>${escapeHtml(entry.item.name || '未命名')}</span>
                         </button>
                     `;
                 }
                 const icon = entry.kind === 'folder' ? 'fa-folder' : 'fa-code';
+                if (linkBtn) {
+                    return `
+                        <span class="tsb-pill-group">
+                            <span class="tsb-badge tsb-badge-accent"><i class="fa-solid ${icon}"></i> ${escapeHtml(entry.item.name || '未命名')}</span>
+                            ${linkBtn}
+                        </span>
+                    `;
+                }
                 return `<span class="tsb-badge tsb-badge-accent"><i class="fa-solid ${icon}"></i> ${escapeHtml(entry.item.name || '未命名')}</span>`;
             }).join('');
 
@@ -2314,7 +2393,8 @@
 
                 <div class="tsb-field">
                     <label>4. 原帖链接（可选）</label>
-                    <input type="url" class="tsb-input" id="tsb-ed-source-url" value="${escapeHtml(binding.sourceUrl || '')}" placeholder="https://…">
+                    <input type="url" class="tsb-input" id="tsb-ed-source-url" value="${escapeHtml(binding.sourceUrl || '')}" placeholder="整套同帖时填这里：https://…">
+                    <div id="tsb-ed-script-urls-wrap"></div>
                 </div>
 
                 <div class="tsb-field">
@@ -2347,6 +2427,40 @@
 
         const $ed = $slot.find('#tsb-binding-editor');
 
+        const scriptIndexForEd = indexScriptTrees(globalTrees);
+        const draftScriptUrls = new Map();
+        for (const sid of selectedScripts) {
+            draftScriptUrls.set(sid, getItemSourceUrl(sid));
+        }
+
+        const renderScriptUrlInputs = () => {
+            const checkedIds = $ed.find('.tsb-ed-script-cb:checked').toArray().map(el => el.value);
+            const $wrap = $ed.find('#tsb-ed-script-urls-wrap');
+            if (checkedIds.length === 0) {
+                $wrap.empty();
+                return;
+            }
+            const rowsHtml = checkedIds.map(sid => {
+                const entry = scriptIndexForEd.get(sid);
+                const label = entry?.item?.name || '未命名脚本';
+                const isFolder = entry?.kind === 'folder';
+                const curVal = draftScriptUrls.has(sid) ? draftScriptUrls.get(sid) : getItemSourceUrl(sid);
+                return `
+                    <div class="tsb-script-url-row">
+                        <span><i class="fa-solid ${isFolder ? 'fa-folder' : 'fa-code'}" style="opacity:0.65;margin-right:4px;"></i>${escapeHtml(label)}</span>
+                        <input type="url" class="tsb-input tsb-ed-script-url-input" data-script-id="${escapeHtml(sid)}" data-is-folder="${isFolder ? '1' : '0'}" value="${escapeHtml(curVal)}" placeholder="该脚本独立原帖链接（可选）">
+                    </div>
+                `;
+            }).join('');
+
+            $wrap.html(`
+                <div class="tsb-script-urls-box">
+                    <div class="tsb-hint">各脚本独立原帖（不同脚本来自不同帖子时分别填，留空不填）：</div>
+                    ${rowsHtml}
+                </div>
+            `);
+        };
+
         const updateConflictTip = () => {
             const checkedCount = $ed.find('.tsb-ed-script-cb:checked').length;
             const $box = $ed.find('#tsb-ed-conflict-warn');
@@ -2360,6 +2474,7 @@
             } else {
                 $box.empty();
             }
+            renderScriptUrlInputs();
         };
 
         const renderThemeList = (filterText = '') => {
@@ -2421,6 +2536,9 @@
         });
 
         $ed.on('change', '.tsb-ed-script-cb', updateConflictTip);
+        $ed.on('input', '.tsb-ed-script-url-input', function () {
+            draftScriptUrls.set(String($(this).data('script-id')), String($(this).val() || ''));
+        });
 
         $ed.on('click', '.tsb-sg-head', function () {
             const $g = $(this).closest('.tsb-sg-group');
@@ -2519,6 +2637,13 @@
                     notify(`已保存「${getBindingDisplayName(existing)}」`, 'success');
                 }
             }
+
+            // 保存各勾选脚本的独立原帖链接
+            $ed.find('.tsb-ed-script-url-input').each(function () {
+                const sid = String($(this).data('script-id'));
+                const isFolder = $(this).data('is-folder') === 1 || $(this).data('is-folder') === '1';
+                setItemSourceUrl(sid, String($(this).val() || ''), isFolder);
+            });
 
             saveSettings();
             modalState.editingBindingId = null;
@@ -2687,6 +2812,16 @@
                 e.stopPropagation();
                 openSourceLink($(this).data('url'));
             })
+            .on('click', '.tsb-script-link-btn', function (e) {
+                e.stopPropagation();
+                const sid = String($(this).data('script-id'));
+                const curUrl = getItemSourceUrl(sid);
+                const choice = prompt('该脚本的原帖链接（留空清除）：', curUrl);
+                if (choice === null) return;
+                setItemSourceUrl(sid, choice, false);
+                saveSettings();
+                renderGroupsListOnly();
+            })
             .on('click', '.tsb-rename-folder-btn', function (e) {
                 e.stopPropagation();
                 const fid = String($(this).data('folder-id'));
@@ -2814,6 +2949,14 @@
                         </div>
                     </div>
                     <div class="tsb-script-ctrl">
+                        ${getItemSourceUrl(s.id) ? `
+                            <button type="button" class="tsb-btn tsb-btn-link tsb-btn-sm tsb-open-folder-url-btn" data-url="${escapeHtml(getItemSourceUrl(s.id))}">
+                                <i class="fa-solid fa-arrow-up-right-from-square"></i> 原帖
+                            </button>
+                        ` : ''}
+                        <button type="button" class="tsb-btn tsb-btn-icon tsb-script-link-btn" data-script-id="${escapeHtml(s.id)}" title="原帖链接">
+                            <i class="fa-solid fa-link"></i>
+                        </button>
                         <button type="button" class="tsb-btn tsb-btn-icon tsb-btn-pin tsb-pin-btn ${pinned ? 'is-pinned' : ''}" data-id="${escapeHtml(s.id)}" title="${pinned ? '已固定' : '固定'}">
                             <i class="fa-solid fa-thumbtack"></i>
                         </button>
@@ -3061,7 +3204,7 @@
             </div>
         `);
 
-        $('#tsb-footer-status').text('v1.6.0');
+        $('#tsb-footer-status').text('v1.6.1');
 
         $body.find('#tsb-set-enabled').on('change', function () { s.enabled = $(this).is(':checked'); saveSettings(); });
         $body.find('#tsb-set-pack-default').on('change', function () {
@@ -3184,7 +3327,7 @@
             }
         }
 
-        console.log('[ThemeScriptBinder] 主题脚本管家 v1.6.0 已加载');
+        console.log('[ThemeScriptBinder] 主题脚本管家 v1.6.1 已加载');
     }
 
     jQuery(() => {

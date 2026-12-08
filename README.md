@@ -1,4 +1,4 @@
-# 🎨 主题脚本管家 (Theme & Script Binder) v1.6.0
+# 🎨 主题脚本管家 (Theme & Script Binder) v1.6.1
 
 专为 SillyTavern + 酒馆助手 (JS-Slash-Runner) 打造的轻量扩展，解决社区美化绑定脚本切换繁琐、多脚本美化共用默认底主题冲突、酒馆助手脚本杂乱难管理的问题。
 
